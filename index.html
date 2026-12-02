@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Strategy Studio" />
   <meta name="theme-color" content="#090d16" />
-  <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='bg' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%230f172a'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/linearGradient%3E%3ClinearGradient id='neon' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='%23a855f7'/%3E%3Cstop offset='50%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%2334d399'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='112' fill='url(%23bg)'/%3E%3Ccircle cx='240' cy='272' r='165' fill='none' stroke='url(%23neon)' stroke-width='18' stroke-opacity='0.85'/%3E%3Ccircle cx='240' cy='272' r='125' fill='none' stroke='%23818cf8' stroke-width='8' stroke-opacity='0.5'/%3E%3Ccircle cx='240' cy='272' r='85' fill='none' stroke='%23c084fc' stroke-width='6' stroke-opacity='0.6'/%3E%3Ccircle cx='240' cy='272' r='42' fill='%23090d16' stroke='url(%23neon)' stroke-width='10'/%3E%3Ccircle cx='240' cy='272' r='12' fill='%2334d399'/%3E%3Crect x='275' y='190' width='26' height='95' rx='8' fill='%23a855f7'/%3E%3Crect x='315' y='150' width='26' height='135' rx='8' fill='%236366f1'/%3E%3Crect x='355' y='110' width='26' height='175' rx='8' fill='%2338bdf8'/%3E%3Crect x='395' y='75' width='26' height='210' rx='8' fill='%2334d399'/%3E%3Cpath d='M240 272 L408 92' stroke='%2334d399' stroke-width='14' stroke-linecap='round'/%3E%3Cpath d='M375 90 L412 88 L408 125' fill='none' stroke='%2334d399' stroke-width='14' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="" />
+  <link id="app-favicon" rel="icon" type="image/png" href="./app-icon.png" />
+  <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="./app-icon.png" />
   <link id="pwa-manifest-link" rel="manifest" href="" />
   <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -677,7 +677,7 @@ Phil Collins - In the Air Tonight</textarea>
     };
 
     window.addEventListener('DOMContentLoaded', () => {
-      generateMobileAppIcons();
+      setupMobileManifest();
       setupDragAndDrop();
       setupVoiceRecognition();
       loadFromLocalStorage();
@@ -685,97 +685,10 @@ Phil Collins - In the Air Tonight</textarea>
       initChatWelcome();
     });
 
-    // Generates a crisp 512x512 PNG Apple Touch Icon & Web Manifest on load so iOS/Android
-    // Home Screen bookmarks display the custom Vinyl + Strategy Chart icon instead of Netlify's logo.
-    function generateMobileAppIcons() {
+    // Configures the Web App Manifest to point directly to your uploaded app-icon.png file
+    function setupMobileManifest() {
       try {
-        const canvas = document.createElement('canvas');
-        canvas.width = 512;
-        canvas.height = 512;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        // Background gradient
-        const bgGrad = ctx.createLinearGradient(0, 0, 512, 512);
-        bgGrad.addColorStop(0, '#090d16');
-        bgGrad.addColorStop(0.55, '#0f172a');
-        bgGrad.addColorStop(1, '#1e1b4b');
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(0, 0, 512, 512);
-
-        // Subtle radial glow
-        const glow = ctx.createRadialGradient(240, 275, 20, 240, 275, 220);
-        glow.addColorStop(0, 'rgba(99, 102, 241, 0.35)');
-        glow.addColorStop(1, 'rgba(9, 13, 22, 0)');
-        ctx.fillStyle = glow;
-        ctx.fillRect(0, 0, 512, 512);
-
-        // Vinyl grooves
-        const neonGrad = ctx.createLinearGradient(80, 420, 420, 90);
-        neonGrad.addColorStop(0, '#a855f7');
-        neonGrad.addColorStop(0.5, '#6366f1');
-        neonGrad.addColorStop(1, '#34d399');
-
-        [165, 132, 98].forEach((radius, idx) => {
-          ctx.beginPath();
-          ctx.arc(235, 278, radius, 0, Math.PI * 2);
-          ctx.strokeStyle = neonGrad;
-          ctx.lineWidth = idx === 0 ? 16 : 8;
-          ctx.globalAlpha = idx === 0 ? 0.95 : 0.55;
-          ctx.stroke();
-        });
-        ctx.globalAlpha = 1;
-
-        // Equalizer / Strategy Bars
-        const bars = [
-          { x: 275, y: 185, w: 28, h: 100, color: '#a855f7' },
-          { x: 317, y: 145, w: 28, h: 140, color: '#6366f1' },
-          { x: 359, y: 105, w: 28, h: 180, color: '#38bdf8' },
-          { x: 401, y: 68,  w: 28, h: 217, color: '#34d399' }
-        ];
-        bars.forEach(b => {
-          ctx.fillStyle = b.color;
-          ctx.beginPath();
-          ctx.roundRect(b.x, b.y, b.w, b.h, 8);
-          ctx.fill();
-        });
-
-        // Center Vinyl Spindle
-        ctx.beginPath();
-        ctx.arc(235, 278, 42, 0, Math.PI * 2);
-        ctx.fillStyle = '#090d16';
-        ctx.fill();
-        ctx.lineWidth = 10;
-        ctx.strokeStyle = neonGrad;
-        ctx.stroke();
-
-        // Upward Strategy Arrow
-        ctx.strokeStyle = '#34d399';
-        ctx.lineWidth = 14;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(235, 278);
-        ctx.lineTo(415, 86);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(378, 84);
-        ctx.lineTo(418, 82);
-        ctx.lineTo(414, 122);
-        ctx.stroke();
-
-        // Center dot
-        ctx.beginPath();
-        ctx.arc(235, 278, 12, 0, Math.PI * 2);
-        ctx.fillStyle = '#34d399';
-        ctx.fill();
-
-        const pngDataUrl = canvas.toDataURL('image/png');
-        const appleLink = document.getElementById('apple-touch-icon-link');
-        if (appleLink) appleLink.href = pngDataUrl;
-
-        // Dynamic Web App Manifest for Android / Chrome PWA install
+        const iconUrl = new URL('./app-icon.png', window.location.href).href;
         const manifestObj = {
           name: 'Music League Strategy Studio',
           short_name: 'Strategy Studio',
@@ -784,14 +697,14 @@ Phil Collins - In the Air Tonight</textarea>
           background_color: '#090d16',
           theme_color: '#090d16',
           icons: [
-            { src: pngDataUrl, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+            { src: iconUrl, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
           ]
         };
         const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
         const manifestLink = document.getElementById('pwa-manifest-link');
         if (manifestLink) manifestLink.href = URL.createObjectURL(manifestBlob);
       } catch (err) {
-        console.warn('Could not generate custom mobile app icon:', err);
+        console.warn('Could not configure PWA manifest:', err);
       }
     }
 
