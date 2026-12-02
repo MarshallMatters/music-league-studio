@@ -519,7 +519,860 @@ Phil Collins - In the Air Tonight</textarea>
   <!-- APPLICATION LOGIC (CSV PARSING, ANALYTICS ENGINE & STRATEGY CO-PILOT) -->
   <!-- ===================================================================== -->
   <script>
-// ... existing code ... -->
+    // -------------------------------------------------------------------------
+    // 1. GLOBAL STATE & PERSISTENCE (DUAL-BUCKET MULTI-SEASON STORE)
+    // -------------------------------------------------------------------------
+    const STORAGE_KEY = 'music_league_strategy_store_v2';
+
+    const emptyBucket = () => ({ rounds: [], competitors: [], submissions: [], votes: [] });
+
+    let seasonStore = {
+      current: emptyBucket(),
+      archive: emptyBucket()
+    };
+
+    let analyticsCache = {
+      voterStats: [],
+      enrichedSubmissions: [],
+      roundSummaries: [],
+      leagueStats: {
+        totalCompetitors: 0,
+        activeVoters: 0,
+        totalRounds: 0,
+        totalVotesCast: 0,
+        avgSongScore: 0,
+        podiumCutoff: 0,
+        scopeLabel: 'Blended'
+      }
+    };
+
+    let chatHistory = [];
+    let autoSpeakEnabled = false;
+    let speechRecognition = null;
+    let isListening = false;
+
+    const SAMPLE_STORE = {
+      current: {
+        rounds: [
+          { ID: 'r_bb', Name: '🎭 Broadway Bash', Description: 'Showtunes, movie musicals, and stage-to-screen bangers.' }
+        ],
+        competitors: [
+          { ID: 'c1', Name: 'Matt L' }, { ID: 'c2', Name: 'Cait H' }, { ID: 'c3', Name: 'Chris Pifer' },
+          { ID: 'c4', Name: 'Alyse' }, { ID: 'c5', Name: 'Ciera Cueva' }, { ID: 'c6', Name: 'JakeB' },
+          { ID: 'c7', Name: 'emmyy115' }, { ID: 'c8', Name: 'ellington ann' }, { ID: 'c9', Name: 'kyliekohrs' },
+          { ID: 'c10', Name: 'knicb' }, { ID: 'c11', Name: 'schamscham' }, { ID: 'c12', Name: 'Shawn Abadie' },
+          { ID: 'c13', Name: 'Eric Remington' }, { ID: 'c14', Name: 'Marc Lester' }, { ID: 'c15', Name: 'David Gheith' },
+          { ID: 'c16', Name: 'itsmebekka' }, { ID: 'c17', Name: 'Marshall Young' }, { ID: 'c18', Name: 'Ryan' },
+          { ID: 'c19', Name: 'Yi-Tent Bello' }, { ID: 'c20', Name: 'Margaret Cox' }, { ID: 'c21', Name: 'alexandra' }
+        ],
+        submissions: [
+          { 'Spotify URI': 'uri:1', Title: 'Cell Block Tango', 'Artist(s)': 'Chicago Cast', 'Submitter ID': 'c5', 'Round ID': 'r_bb', Comment: 'The ultimate dramatic ensemble number.' },
+          { 'Spotify URI': 'uri:2', Title: 'Defying Gravity', 'Artist(s)': 'Idina Menzel, Kristin Chenoweth', 'Submitter ID': 'c7', 'Round ID': 'r_bb', Comment: 'Original 2003 Broadway cast recording.' },
+          { 'Spotify URI': 'uri:3', Title: 'Wait for Me', 'Artist(s)': 'Hadestown Original Broadway Company', 'Submitter ID': 'c3', 'Round ID': 'r_bb', Comment: 'Andre De Shields + Reeve Carney building the wall.' },
+          { 'Spotify URI': 'uri:4', Title: 'Empty Chairs At Empty Tables', 'Artist(s)': 'Eddie Redmayne', 'Submitter ID': 'c6', 'Round ID': 'r_bb', Comment: 'Pure vocal emotion from Les Mis.' },
+          { 'Spotify URI': 'uri:5', Title: 'My Shot', 'Artist(s)': 'Lin-Manuel Miranda, Original Cast of Hamilton', 'Submitter ID': 'c15', 'Round ID': 'r_bb', Comment: 'High energy opener.' },
+          { 'Spotify URI': 'uri:6', Title: 'There Are Worse Things I Could Do', 'Artist(s)': 'Stockard Channing', 'Submitter ID': 'c11', 'Round ID': 'r_bb', Comment: 'Rizzo steals the entire movie.' }
+        ],
+        votes: [
+          // Matt L (2-Point Specialist)
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // Cait H (2-Point Specialist)
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c2', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c2', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:6', 'Voter ID': 'c2', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // Chris Pifer (2-Point Specialist)
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c3', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: 'Hadestown never misses.' },
+          { 'Spotify URI': 'uri:4', 'Voter ID': 'c3', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c3', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c3', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          // Alyse (Heavy Hitter)
+          { 'Spotify URI': 'uri:6', 'Voter ID': 'c4', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c4', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:4', 'Voter ID': 'c4', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // Ciera Cueva (Heavy Hitter)
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c5', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: 'He had it coming!' },
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c5', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:6', 'Voter ID': 'c5', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // JakeB (Heavy Hitter)
+          { 'Spotify URI': 'uri:4', 'Voter ID': 'c6', 'Points Assigned': 4, 'Round ID': 'r_bb', Comment: 'Chills every single time.' },
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c6', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c6', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          // emmyy115 (Heavy Hitter)
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c7', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c7', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c7', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // ellington ann (Heavy Hitter)
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c8', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c8', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // kyliekohrs (Heavy Hitter)
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c9', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c9', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // knicb (2-Point Specialist)
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c10', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:4', 'Voter ID': 'c10', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          // schamscham (Heavy Hitter)
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c11', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: 'Iconic.' },
+          { 'Spotify URI': 'uri:6', 'Voter ID': 'c11', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: 'Best song in Grease.' },
+          // Shawn Abadie (Heavy Hitter)
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c12', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:6', 'Voter ID': 'c12', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:4', 'Voter ID': 'c12', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // Eric Remington & Marc Lester (2-Point Specialists)
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c13', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c13', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c14', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c14', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // David Gheith
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c15', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:6', 'Voter ID': 'c15', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          // itsmebekka
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c16', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c16', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: 'Prefer the original cast over cover versions!' },
+          // Flat-Spreaders (1-Point Sprinklers)
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c18', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c18', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c19', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:4', 'Voter ID': 'c19', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:1', 'Voter ID': 'c20', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:2', 'Voter ID': 'c20', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:3', 'Voter ID': 'c20', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:4', 'Voter ID': 'c20', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:5', 'Voter ID': 'c21', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
+          { 'Spotify URI': 'uri:6', 'Voter ID': 'c21', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' }
+        ]
+      },
+      archive: {
+        rounds: [
+          { ID: 'r_s1_1', Name: '🚗 Sitting in the Car', Description: 'Songs you sit in the driveway to finish before turning off the engine.' },
+          { ID: 'r_s1_2', Name: '🕺 90s Throwback', Description: 'Unforgettable 90s bangers across any genre.' }
+        ],
+        competitors: [
+          { ID: 'c1', Name: 'Matt L' }, { ID: 'c3', Name: 'Chris Pifer' }, { ID: 'c5', Name: 'Ciera Cueva' },
+          { ID: 'c6', Name: 'JakeB' }, { ID: 'c11', Name: 'schamscham' }, { ID: 'c13', Name: 'Eric Remington' }
+        ],
+        submissions: [
+          { 'Spotify URI': 'uri:s1_1', Title: 'Bohemian Rhapsody', 'Artist(s)': 'Queen', 'Submitter ID': 'c3', 'Round ID': 'r_s1_1', Comment: 'Nobody leaves the car before the guitar solo.' },
+          { 'Spotify URI': 'uri:s1_2', Title: 'Say My Name', 'Artist(s)': "Destiny's Child", 'Submitter ID': 'c5', 'Round ID': 'r_s1_2', Comment: 'Peak 90s R&B harmony.' }
+        ],
+        votes: [
+          { 'Spotify URI': 'uri:s1_1', 'Voter ID': 'c11', 'Points Assigned': 5, 'Round ID': 'r_s1_1', Comment: '' },
+          { 'Spotify URI': 'uri:s1_1', 'Voter ID': 'c6', 'Points Assigned': 4, 'Round ID': 'r_s1_1', Comment: '' },
+          { 'Spotify URI': 'uri:s1_1', 'Voter ID': 'c3', 'Points Assigned': 2, 'Round ID': 'r_s1_1', Comment: '' },
+          { 'Spotify URI': 'uri:s1_2', 'Voter ID': 'c5', 'Points Assigned': 4, 'Round ID': 'r_s1_2', Comment: '' },
+          { 'Spotify URI': 'uri:s1_2', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_s1_2', Comment: '' }
+        ]
+      }
+    };
+
+    window.addEventListener('DOMContentLoaded', () => {
+      setupDragAndDrop();
+      setupVoiceRecognition();
+      loadFromLocalStorage();
+      updateBucketInfoBanner();
+      initChatWelcome();
+    });
+
+    function loadFromLocalStorage() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.current && parsed.archive) {
+            seasonStore = parsed;
+            runAnalyticsEngine();
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn('Could not read saved state:', e);
+      }
+      // Load sample data on first visit so user sees a working dashboard immediately
+      loadSampleData(true);
+    }
+
+    function saveToLocalStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seasonStore));
+      } catch (e) {
+        showToast('Browser storage full—consider exporting a .json backup.', 'amber');
+      }
+    }
+
+    function loadSampleData(silent = false) {
+      seasonStore = JSON.parse(JSON.stringify(SAMPLE_STORE));
+      saveToLocalStorage();
+      runAnalyticsEngine();
+      if (!silent) showToast('Loaded sample Broadway Bash + Archive data!', 'indigo');
+    }
+
+    function clearSavedData() {
+      seasonStore = { current: emptyBucket(), archive: emptyBucket() };
+      saveToLocalStorage();
+      runAnalyticsEngine();
+      showToast('Cleared all stored seasons.', 'rose');
+    }
+
+    function clearBucket(bucketKey) {
+      seasonStore[bucketKey] = emptyBucket();
+      saveToLocalStorage();
+      runAnalyticsEngine();
+      showToast(`Cleared ${bucketKey === 'current' ? 'Current Season' : 'Past Seasons Archive'}.`, 'amber');
+    }
+
+    function archiveCurrentSeason() {
+      const cur = seasonStore.current;
+      if (!cur.rounds.length && !cur.submissions.length && !cur.votes.length) {
+        showToast('Current Season is empty—nothing to archive.', 'amber');
+        return;
+      }
+      seasonStore.archive.rounds = mergeByKey(seasonStore.archive.rounds, cur.rounds, r => r.ID || r.Name);
+      seasonStore.archive.competitors = mergeByKey(seasonStore.archive.competitors, cur.competitors, c => c.ID || c.Name);
+      seasonStore.archive.submissions = mergeByKey(seasonStore.archive.submissions, cur.submissions, s => `${s['Round ID']}_${s['Spotify URI']}`);
+      seasonStore.archive.votes = mergeByKey(seasonStore.archive.votes, cur.votes, v => `${v['Round ID']}_${v['Spotify URI']}_${v['Voter ID']}`);
+      seasonStore.current = emptyBucket();
+      saveToLocalStorage();
+      runAnalyticsEngine();
+      showToast('Archived Current Season into Past Seasons Archive!', 'teal');
+    }
+
+    function mergeByKey(existingArr, newArr, keyFn) {
+      const map = new Map();
+      existingArr.forEach(item => map.set(keyFn(item), item));
+      newArr.forEach(item => map.set(keyFn(item), item));
+      return Array.from(map.values());
+    }
+
+    function updateBucketInfoBanner() {
+      const target = document.getElementById('upload-target-bucket').value;
+      const titleEl = document.getElementById('drop-zone-title');
+      if (target === 'current') {
+        titleEl.innerHTML = 'Drop weekly CSVs to <span class="text-indigo-400">replace Current Season</span> (Past Archive stays safe)';
+      } else {
+        titleEl.innerHTML = 'Drop historical CSVs to <span class="text-teal-400">append to Past Seasons Archive</span>';
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. CSV INGESTION & JSON BACKUP / RESTORE
+    // -------------------------------------------------------------------------
+    function setupDragAndDrop() {
+      const dropZone = document.getElementById('drop-zone');
+      const fileInput = document.getElementById('csv-file-input');
+
+      ['dragenter', 'dragover'].forEach(evt => {
+        dropZone.addEventListener(evt, e => {
+          e.preventDefault();
+          dropZone.classList.add('border-indigo-400', 'bg-indigo-950/20');
+        });
+      });
+
+      ['dragleave', 'drop'].forEach(evt => {
+        dropZone.addEventListener(evt, e => {
+          e.preventDefault();
+          dropZone.classList.remove('border-indigo-400', 'bg-indigo-950/20');
+        });
+      });
+
+      dropZone.addEventListener('drop', e => {
+        if (e.dataTransfer?.files?.length) handleCsvFiles(e.dataTransfer.files);
+      });
+
+      fileInput.addEventListener('change', e => {
+        if (e.target.files?.length) handleCsvFiles(e.target.files);
+        e.target.value = '';
+      });
+    }
+
+    function handleCsvFiles(fileList) {
+      const targetBucket = document.getElementById('upload-target-bucket').value;
+      const files = Array.from(fileList);
+      let processedCount = 0;
+
+      files.forEach(file => {
+        Papa.parse(file, {
+          header: true,
+          skipEmptyLines: true,
+          complete: results => {
+            classifyAndStoreCsv(file.name.toLowerCase(), results.data, targetBucket);
+            processedCount++;
+            if (processedCount === files.length) {
+              saveToLocalStorage();
+              runAnalyticsEngine();
+              showToast(`Imported ${files.length} CSV file(s) into ${targetBucket === 'current' ? 'Current Season' : 'Past Seasons Archive'}!`, 'emerald');
+            }
+          },
+          error: err => {
+            showToast(`Error parsing ${file.name}: ${err.message}`, 'rose');
+          }
+        });
+      });
+    }
+
+    function classifyAndStoreCsv(filename, rows, targetBucket) {
+      if (!rows || !rows.length) return;
+      const sample = rows[0];
+      const cols = Object.keys(sample);
+
+      const isVotes = filename.includes('vote') || ('Points Assigned' in sample && 'Voter ID' in sample);
+      const isSubmissions = filename.includes('sub') || ('Spotify URI' in sample && 'Submitter ID' in sample);
+      const isRounds = filename.includes('round') || ('Description' in sample && 'Name' in sample && !('Spotify URI' in sample));
+      const isCompetitors = filename.includes('comp') || (cols.length <= 3 && 'ID' in sample && 'Name' in sample && !('Description' in sample));
+
+      const bucket = seasonStore[targetBucket];
+
+      if (isVotes) {
+        bucket.votes = targetBucket === 'current'
+          ? rows
+          : mergeByKey(bucket.votes, rows, v => `${v['Round ID']}_${v['Spotify URI']}_${v['Voter ID']}`);
+      } else if (isSubmissions) {
+        bucket.submissions = targetBucket === 'current'
+          ? rows
+          : mergeByKey(bucket.submissions, rows, s => `${s['Round ID']}_${s['Spotify URI']}`);
+      } else if (isRounds) {
+        bucket.rounds = targetBucket === 'current'
+          ? rows
+          : mergeByKey(bucket.rounds, rows, r => r.ID || r.Name);
+      } else if (isCompetitors) {
+        bucket.competitors = targetBucket === 'current'
+          ? rows
+          : mergeByKey(bucket.competitors, rows, c => c.ID || c.Name);
+      }
+    }
+
+    function exportBackupJson() {
+      const payload = JSON.stringify(seasonStore, null, 2);
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `music-league-backup-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Downloaded JSON backup file!', 'teal');
+    }
+
+    function importBackupJson(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (parsed && parsed.current && parsed.archive) {
+            seasonStore = parsed;
+            saveToLocalStorage();
+            runAnalyticsEngine();
+            showToast('Restored league data from backup!', 'emerald');
+          } else {
+            showToast('Invalid backup JSON structure.', 'rose');
+          }
+        } catch (err) {
+          showToast('Could not parse JSON backup file.', 'rose');
+        }
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. ANALYTICS ENGINE (WEIGHTED VOTER ARCHETYPES & ROUND METRICS)
+    // -------------------------------------------------------------------------
+    function runAnalyticsEngine() {
+      const mode = document.getElementById('season-weight-mode')?.value || 'weighted';
+      const cur = seasonStore.current;
+      const arc = seasonStore.archive;
+
+      // Update status pills
+      document.getElementById('status-current-summary').textContent =
+        `${cur.rounds.length} rounds • ${cur.submissions.length} tracks • ${cur.votes.length} votes`;
+      document.getElementById('status-archive-summary').textContent =
+        `${arc.rounds.length} rounds • ${arc.submissions.length} tracks • ${arc.votes.length} votes`;
+
+      // Combine datasets according to weight mode
+      const curWeight = mode === 'archive_only' ? 0 : (mode === 'weighted' ? 2.5 : 1.0);
+      const arcWeight = mode === 'current_only' ? 0 : 1.0;
+
+      const compMap = new Map();
+      if (arcWeight > 0) arc.competitors.forEach(c => compMap.set(c.ID, c.Name));
+      if (curWeight > 0) cur.competitors.forEach(c => compMap.set(c.ID, c.Name));
+
+      const roundMap = new Map();
+      if (arcWeight > 0) arc.rounds.forEach(r => roundMap.set(r.ID, { ...r, season: 'Archive' }));
+      if (curWeight > 0) cur.rounds.forEach(r => roundMap.set(r.ID, { ...r, season: 'Current' }));
+
+      const allSubmissions = [];
+      if (arcWeight > 0) arc.submissions.forEach(s => allSubmissions.push({ ...s, _season: 'Archive' }));
+      if (curWeight > 0) cur.submissions.forEach(s => allSubmissions.push({ ...s, _season: 'Current' }));
+
+      const weightedVotes = [];
+      if (arcWeight > 0) arc.votes.forEach(v => weightedVotes.push({ ...v, _weight: arcWeight, _season: 'Archive' }));
+      if (curWeight > 0) cur.votes.forEach(v => weightedVotes.push({ ...v, _weight: curWeight, _season: 'Current' }));
+
+      // Compute Voter Stats
+      const voterMap = new Map();
+      weightedVotes.forEach(v => {
+        const vid = v['Voter ID'];
+        const pts = Number(v['Points Assigned']) || 0;
+        const w = v._weight;
+        if (!voterMap.has(vid)) {
+          voterMap.set(vid, {
+            id: vid,
+            name: compMap.get(vid) || vid || 'Unknown Voter',
+            rawCount: 0,
+            weightedCount: 0,
+            twoPlusWeighted: 0,
+            twoPlusRaw: 0,
+            maxPts: 0,
+            totalPtsWeighted: 0,
+            dist: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+          });
+        }
+        const entry = voterMap.get(vid);
+        entry.rawCount += 1;
+        entry.weightedCount += w;
+        entry.totalPtsWeighted += pts * w;
+        if (pts >= 2) {
+          entry.twoPlusWeighted += w;
+          entry.twoPlusRaw += 1;
+        }
+        if (pts > entry.maxPts) entry.maxPts = pts;
+        const bucketPt = pts >= 5 ? 5 : (pts <= 1 ? 1 : pts);
+        if (pts > 0) entry.dist[bucketPt] = (entry.dist[bucketPt] || 0) + 1;
+      });
+
+      const voterStats = Array.from(voterMap.values()).map(v => {
+        const twoPlusPct = v.weightedCount > 0 ? Math.round((v.twoPlusWeighted / v.weightedCount) * 1000) / 10 : 0;
+        const highShare = v.rawCount > 0 ? ((v.dist[3] + v.dist[4] + v.dist[5]) / v.rawCount) : 0;
+
+        let archetype = 'Balanced Voter';
+        if (v.maxPts >= 4 || highShare >= 0.25) {
+          archetype = 'Heavy Hitter';
+        } else if (twoPlusPct >= 35 && v.maxPts <= 3) {
+          archetype = '2-Point Specialist';
+        } else if (twoPlusPct < 25) {
+          archetype = 'Flat-Spreader';
+        }
+
+        return { ...v, twoPlusPct, archetype };
+      });
+
+      // Enrich Submissions with Unweighted Raw Scores for Round Explorer
+      const rawVotesAll = [...(arcWeight > 0 ? arc.votes : []), ...(curWeight > 0 ? cur.votes : [])];
+      const subVotesMap = new Map();
+      rawVotesAll.forEach(v => {
+        const key = `${v['Round ID'] || ''}__${v['Spotify URI']}`;
+        if (!subVotesMap.has(key)) subVotesMap.set(key, []);
+        subVotesMap.get(key).push({
+          voterName: compMap.get(v['Voter ID']) || v['Voter ID'],
+          pts: Number(v['Points Assigned']) || 0,
+          comment: (v.Comment || '').trim()
+        });
+      });
+
+      const enrichedSubmissions = allSubmissions.map(s => {
+        const key = `${s['Round ID'] || ''}__${s['Spotify URI']}`;
+        const ballotList = (subVotesMap.get(key) || []).sort((a, b) => b.pts - a.pts);
+        const totalScore = ballotList.reduce((acc, b) => acc + b.pts, 0);
+        const rInfo = roundMap.get(s['Round ID']) || { Name: s['Round ID'] || 'Unknown Round', Description: '' };
+        const allText = `${s.Title || ''} ${s.Comment || ''} ${ballotList.map(b => b.comment).join(' ')}`.toLowerCase();
+
+        return {
+          uri: s['Spotify URI'],
+          title: s.Title || 'Untitled Track',
+          artists: s['Artist(s)'] || 'Unknown Artist',
+          submitter: compMap.get(s['Submitter ID']) || s['Submitter ID'] || 'Unknown',
+          roundId: s['Round ID'] || 'unknown',
+          roundName: rInfo.Name,
+          roundDesc: rInfo.Description || '',
+          season: s._season,
+          comment: (s.Comment || '').trim(),
+          totalScore,
+          ballots: ballotList,
+          isCoverFlag: /\b(cover|remake|version|tribute)\b/.test(allText),
+          hasBackstoryBonus: (s.Comment || '').length > 35
+        };
+      }).sort((a, b) => b.totalScore - a.totalScore);
+
+      // Compute Round Summaries & Podium Cutoff
+      const byRound = new Map();
+      enrichedSubmissions.forEach(sub => {
+        if (!byRound.has(sub.roundId)) byRound.set(sub.roundId, []);
+        byRound.get(sub.roundId).push(sub);
+      });
+
+      let podiumScores = [];
+      const roundSummaries = [];
+      byRound.forEach((subsList, rId) => {
+        const sorted = [...subsList].sort((a, b) => b.totalScore - a.totalScore);
+        const avg = sorted.length ? (sorted.reduce((s, x) => s + x.totalScore, 0) / sorted.length) : 0;
+        const topScore = sorted[0]?.totalScore || 0;
+        const thirdScore = sorted[Math.min(2, sorted.length - 1)]?.totalScore || topScore;
+        if (sorted.length >= 3) podiumScores.push(thirdScore);
+        roundSummaries.push({
+          id: rId,
+          name: sorted[0]?.roundName || rId,
+          desc: sorted[0]?.roundDesc || '',
+          avg: Math.round(avg * 10) / 10,
+          win: topScore
+        });
+      });
+
+      const avgSongScore = enrichedSubmissions.length
+        ? Math.round((enrichedSubmissions.reduce((s, x) => s + x.totalScore, 0) / enrichedSubmissions.length) * 10) / 10
+        : 0;
+      const podiumCutoff = podiumScores.length
+        ? Math.round((podiumScores.reduce((s, x) => s + x, 0) / podiumScores.length) * 10) / 10
+        : (enrichedSubmissions[0]?.totalScore || 0);
+
+      analyticsCache = {
+        voterStats,
+        enrichedSubmissions,
+        roundSummaries,
+        leagueStats: {
+          totalCompetitors: compMap.size,
+          activeVoters: voterStats.length,
+          totalRounds: roundMap.size,
+          totalVotesCast: rawVotesAll.length,
+          avgSongScore,
+          podiumCutoff,
+          scopeLabel: mode
+        }
+      };
+
+      updateDashboardUI();
+    }
+
+    function updateDashboardUI() {
+      const { leagueStats, roundSummaries } = analyticsCache;
+
+      // Update Header Badge & KPIs
+      const badge = document.getElementById('dataset-badge');
+      badge.classList.remove('hidden');
+      badge.textContent = `${leagueStats.totalRounds} Rounds • ${leagueStats.activeVoters} Voters`;
+
+      document.getElementById('kpi-competitors').textContent = leagueStats.totalCompetitors || '—';
+      document.getElementById('kpi-rounds-sub').textContent = `Across ${leagueStats.totalRounds} round(s)`;
+      document.getElementById('kpi-voters').textContent = leagueStats.activeVoters || '—';
+      document.getElementById('kpi-votes-sub').textContent = `${leagueStats.totalVotesCast} total ballots cast`;
+      document.getElementById('kpi-avg-score').textContent = leagueStats.avgSongScore ? `${leagueStats.avgSongScore} pts` : '—';
+      document.getElementById('kpi-podium').textContent = leagueStats.podiumCutoff ? `${leagueStats.podiumCutoff}+ pts` : '—';
+
+      // Populate Round Dropdown
+      const roundSel = document.getElementById('round-selector');
+      const prevRound = roundSel.value;
+      roundSel.innerHTML = '<option value="ALL">All Rounds (Top Tracks)</option>' +
+        roundSummaries.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join('');
+      if (Array.from(roundSel.options).some(o => o.value === prevRound)) {
+        roundSel.value = prevRound;
+      }
+
+      renderVoterTable();
+      renderRoundExplorer();
+      updateContextPayloadPreview();
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. VOTER ARCHETYPE MATRIX RENDERER
+    // -------------------------------------------------------------------------
+    function renderVoterTable() {
+      const tbody = document.getElementById('voter-table-body');
+      const filterVal = document.getElementById('archetype-filter').value;
+      const sortVal = document.getElementById('voter-sort').value;
+
+      let list = [...analyticsCache.voterStats];
+      if (filterVal !== 'ALL') {
+        list = list.filter(v => v.archetype === filterVal);
+      }
+
+      list.sort((a, b) => {
+        if (sortVal === 'twoPlusPct') return b.twoPlusPct - a.twoPlusPct || b.twoPlusRaw - a.twoPlusRaw;
+        if (sortVal === 'maxPts') return b.maxPts - a.maxPts || b.twoPlusPct - a.twoPlusPct;
+        if (sortVal === 'totalVotes') return b.rawCount - a.rawCount;
+        return b.twoPlusRaw - a.twoPlusRaw || b.twoPlusPct - a.twoPlusPct;
+      });
+
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-10 text-center text-slate-400">No voters match the selected filter. Upload CSVs or click <strong>Sample Data</strong>.</td></tr>`;
+        return;
+      }
+
+      const badgeStyles = {
+        'Heavy Hitter': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        '2-Point Specialist': 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+        'Flat-Spreader': 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        'Balanced Voter': 'bg-slate-700/60 text-slate-300 border-slate-600'
+      };
+
+      tbody.innerHTML = list.map(v => {
+        const pills = [1, 2, 3, 4, 5].map(pt => {
+          const cnt = v.dist[pt] || 0;
+          if (!cnt) return '';
+          const colors = {
+            1: 'bg-slate-700 text-slate-200',
+            2: 'bg-indigo-600 text-white',
+            3: 'bg-purple-600 text-white',
+            4: 'bg-amber-500 text-slate-950 font-bold',
+            5: 'bg-rose-500 text-white font-bold'
+          };
+          return `<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono ${colors[pt]}">${cnt}×${pt}pt</span>`;
+        }).join(' ');
+
+        return `
+          <tr class="hover:bg-slate-800/60 transition">
+            <td class="py-3.5 px-4 sm:px-6 font-semibold text-white">${escapeHtml(v.name)}</td>
+            <td class="py-3.5 px-4">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeStyles[v.archetype]}">
+                ${v.archetype}
+              </span>
+            </td>
+            <td class="py-3.5 px-4 text-center font-mono font-bold text-indigo-300">${v.twoPlusRaw}</td>
+            <td class="py-3.5 px-4 text-center font-mono text-slate-300">${v.rawCount}</td>
+            <td class="py-3.5 px-4 text-center font-mono font-semibold text-white">${v.twoPlusPct}%</td>
+            <td class="py-3.5 px-4 text-center font-mono font-bold ${v.maxPts >= 4 ? 'text-amber-400' : 'text-slate-300'}">${v.maxPts}</td>
+            <td class="py-3.5 px-4 sm:px-6">
+              <div class="flex flex-wrap gap-1.5">${pills || '<span class="text-slate-500 text-xs">No positive votes</span>'}</div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. ROUND EXPLORER RENDERER
+    // -------------------------------------------------------------------------
+    function renderRoundExplorer() {
+      const grid = document.getElementById('submissions-grid');
+      const roundVal = document.getElementById('round-selector').value;
+      const searchVal = document.getElementById('track-search').value.trim().toLowerCase();
+      const banner = document.getElementById('round-info-banner');
+
+      if (roundVal !== 'ALL') {
+        const rSummary = analyticsCache.roundSummaries.find(r => r.id === roundVal);
+        if (rSummary) {
+          banner.classList.remove('hidden');
+          document.getElementById('round-banner-title').textContent = rSummary.name;
+          document.getElementById('round-banner-desc').textContent = rSummary.desc || 'No round description provided.';
+          document.getElementById('round-banner-avg').textContent = `${rSummary.avg} pts`;
+          document.getElementById('round-banner-win').textContent = `${rSummary.win} pts`;
+        }
+      } else {
+        banner.classList.add('hidden');
+      }
+
+      let subs = [...analyticsCache.enrichedSubmissions];
+      if (roundVal !== 'ALL') subs = subs.filter(s => s.roundId === roundVal);
+      if (searchVal) {
+        subs = subs.filter(s =>
+          s.title.toLowerCase().includes(searchVal) ||
+          s.artists.toLowerCase().includes(searchVal) ||
+          s.submitter.toLowerCase().includes(searchVal) ||
+          s.comment.toLowerCase().includes(searchVal) ||
+          s.ballots.some(b => b.comment.toLowerCase().includes(searchVal))
+        );
+      }
+
+      if (!subs.length) {
+        grid.innerHTML = `<div class="col-span-full bg-slate-800/60 border border-slate-700/80 rounded-2xl p-10 text-center text-slate-400 text-sm">No submissions match your filter criteria.</div>`;
+        return;
+      }
+
+      grid.innerHTML = subs.map((s, idx) => {
+        const topBallots = s.ballots.filter(b => b.pts >= 2).map(b =>
+          `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-300">
+            <strong class="${b.pts >= 4 ? 'text-amber-400' : 'text-indigo-300'}">${b.pts}pt</strong> ${escapeHtml(b.voterName)}
+          </span>`
+        ).join(' ');
+
+        const commentsHtml = s.ballots.filter(b => b.comment).map(b =>
+          `<div class="text-[11px] text-slate-300 bg-slate-950/60 px-2.5 py-1.5 rounded-lg border border-slate-800">
+            <span class="font-semibold text-indigo-300">${escapeHtml(b.voterName)} (${b.pts}pt):</span> "${escapeHtml(b.comment)}"
+          </div>`
+        ).join('');
+
+        return `
+          <div class="bg-slate-800/80 border border-slate-700/80 rounded-2xl p-5 shadow-lg flex flex-col justify-between gap-3">
+            <div>
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-xs font-mono font-bold text-slate-400">#${idx + 1}</span>
+                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">${escapeHtml(s.roundName)}</span>
+                    ${s.isCoverFlag ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">Cover Risk Flag</span>' : ''}
+                    ${s.hasBackstoryBonus ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Story Liner Note</span>' : ''}
+                  </div>
+                  <h4 class="text-base font-bold text-white mt-1.5">${escapeHtml(s.title)}</h4>
+                  <p class="text-xs text-slate-400">${escapeHtml(s.artists)} • Submitted by <span class="text-slate-200 font-medium">${escapeHtml(s.submitter)}</span></p>
+                </div>
+                <div class="text-right shrink-0 bg-slate-900 px-3 py-2 rounded-xl border border-slate-700">
+                  <span class="text-lg font-extrabold text-amber-400 block leading-none">${s.totalScore}</span>
+                  <span class="text-[10px] uppercase tracking-wider text-slate-400">pts</span>
+                </div>
+              </div>
+
+              ${s.comment ? `<p class="mt-3 text-xs italic text-indigo-200 bg-indigo-950/30 border-l-2 border-indigo-500 px-3 py-2 rounded-r-lg">"${escapeHtml(s.comment)}"</p>` : ''}
+            </div>
+
+            <div class="space-y-2 pt-2 border-t border-slate-700/60">
+              <div class="flex flex-wrap gap-1.5">
+                ${topBallots || '<span class="text-[11px] text-slate-500">Only 1-point ballots received</span>'}
+              </div>
+              ${commentsHtml ? `<div class="space-y-1.5 pt-1">${commentsHtml}</div>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. COMPACT CONTEXT PAYLOAD BUILDER FOR AI BACKEND
+    // -------------------------------------------------------------------------
+    function buildCompactLeagueContext() {
+      const { leagueStats, voterStats, enrichedSubmissions } = analyticsCache;
+      return {
+        roundConfig: {
+          theme: document.getElementById('cfg-theme')?.value || '',
+          rules: document.getElementById('cfg-desc')?.value || '',
+          candidates: (document.getElementById('cfg-candidates')?.value || '').split('\n').map(s => s.trim()).filter(Boolean)
+        },
+        leagueBenchmarks: leagueStats,
+        heavyHitters: voterStats
+          .filter(v => v.archetype === 'Heavy Hitter')
+          .slice(0, 10)
+          .map(v => ({ name: v.name, maxPts: v.maxPts, twoPlusPct: v.twoPlusPct })),
+        twoPointSpecialists: voterStats
+          .filter(v => v.archetype === '2-Point Specialist')
+          .slice(0, 10)
+          .map(v => ({ name: v.name, twoPlusRaw: v.twoPlusRaw, twoPlusPct: v.twoPlusPct })),
+        topHistoricalTracks: enrichedSubmissions.slice(0, 8).map(s => ({
+          title: s.title,
+          artists: s.artists,
+          round: s.roundName,
+          score: s.totalScore
+        }))
+      };
+    }
+
+    function updateContextPayloadPreview() {
+      const previewEl = document.getElementById('payload-preview');
+      if (previewEl) {
+        previewEl.textContent = JSON.stringify(buildCompactLeagueContext(), null, 2);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. VOICE INPUT (STT) & VOICE OUTPUT (TTS)
+    // -------------------------------------------------------------------------
+    function setupVoiceRecognition() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) return;
+      speechRecognition = new SpeechRec();
+      speechRecognition.continuous = false;
+      speechRecognition.interimResults = false;
+      speechRecognition.lang = 'en-US';
+
+      speechRecognition.onstart = () => {
+        isListening = true;
+        document.getElementById('voice-status-badge').classList.remove('hidden');
+        document.getElementById('mic-btn').classList.add('bg-rose-600', 'text-white', 'border-rose-500');
+      };
+
+      speechRecognition.onresult = event => {
+        const transcript = event.results[0][0].transcript;
+        const input = document.getElementById('chat-input');
+        input.value = transcript;
+        handleChatSubmit(new Event('submit'));
+      };
+
+      speechRecognition.onerror = () => stopListeningUI();
+      speechRecognition.onend = () => stopListeningUI();
+    }
+
+    function stopListeningUI() {
+      isListening = false;
+      document.getElementById('voice-status-badge')?.classList.add('hidden');
+      document.getElementById('mic-btn')?.classList.remove('bg-rose-600', 'text-white', 'border-rose-500');
+    }
+
+    function toggleVoiceInput() {
+      if (!speechRecognition) {
+        showToast('Voice dictation is not supported in this browser.', 'amber');
+        return;
+      }
+      if (isListening) {
+        speechRecognition.stop();
+      } else {
+        speechRecognition.start();
+      }
+    }
+
+    function toggleAutoSpeak() {
+      autoSpeakEnabled = !autoSpeakEnabled;
+      document.getElementById('tts-btn-label').textContent = `Voice Replies: ${autoSpeakEnabled ? 'On' : 'Off'}`;
+      if (!autoSpeakEnabled && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    function speakTextIfEnabled(text) {
+      if (!autoSpeakEnabled || !('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const clean = text.replace(/[*#`>_]/g, '');
+      const utter = new SpeechSynthesisUtterance(clean);
+      window.speechSynthesis.speak(utter);
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. CONVERSATIONAL STRATEGY CHAT (LIVE NETLIFY API + OFFLINE CO-PILOT)
+    // -------------------------------------------------------------------------
+    function prefillCornellExample() {
+      document.getElementById('cfg-theme').value = 'Solo Breakout from a Famous Band';
+      document.getElementById('cfg-desc').value = 'A solo track by an artist that originally rose to fame as a part of a band. No side-project bands (e.g., skip Audioslave/Gorillaz).';
+      document.getElementById('cfg-candidates').value = [
+        'Chris Cornell - You Know My Name',
+        'Chris Cornell - Nothing Compares 2 U (Live at SiriusXM)',
+        'Peter Gabriel - Solsbury Hill',
+        'Phil Collins - In the Air Tonight'
+      ].join('\n');
+      updateContextPayloadPreview();
+      showToast('Reset round configurator example.', 'indigo');
+    }
+
+    function initChatWelcome() {
+      chatHistory = [{
+        role: 'assistant',
+        content: `### Ready to Prep Your Next Pick\nI have your league's **Heavy Hitters** and **2-Point Specialists** loaded. Ask me anything about your candidates, pit two tracks head-to-head, or ask me to draft a submission comment tailored to your room!`
+      }];
+      renderChatMessages();
+    }
+
+    function resetChat() {
+      initChatWelcome();
+    }
+
+    function sendSuggestion(text) {
+      document.getElementById('chat-input').value = text;
+      handleChatSubmit(new Event('submit'));
+    }
+
+    function runQuickPrompt(type) {
+      updateContextPayloadPreview();
+      const theme = document.getElementById('cfg-theme').value;
+      const candidates = document.getElementById('cfg-candidates').value.split('\n').filter(Boolean).join(', ');
+      const prompts = {
+        brainstorm: `Brainstorm 4–5 high-scoring song ideas for the theme "${theme}" that balance Heavy Hitter appeal without feeling like lazy chalk picks.`,
+        score: `Estimate point totals and rank my candidate tracks (${candidates}) against our league's Heavy Hitters and 2-Point Specialists.`,
+        voters: `Which specific Heavy Hitters and 2-Point Specialists in our roster should I target for "${theme}", and what musical traits hook them?`,
+        blurb: `Write 3 short, punchy Music League submission comments for my top candidate in "${theme}" designed to earn backstory bonus points.`
+      };
+      sendSuggestion(prompts[type] || prompts.score);
+    }
+
     function toggleApiMode() {
       const isLive = document.getElementById('live-api-toggle').checked;
       const fields = document.getElementById('live-api-fields');
@@ -538,7 +1391,57 @@ Phil Collins - In the Air Tonight</textarea>
         desc.innerHTML = `<strong class="text-slate-200">Offline Local Co-Pilot Active:</strong> Uses built-in league heuristics without calling an external AI API.`;
       }
     }
-// ... existing code ... -->
+
+    async function handleChatSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.value = '';
+      updateContextPayloadPreview();
+      chatHistory.push({ role: 'user', content: text });
+
+      const isLive = document.getElementById('live-api-toggle').checked;
+      if (isLive) {
+        await sendToLiveNetlifyBackend();
+      } else {
+        const reply = generateLocalStrategyResponse(text);
+        chatHistory.push({ role: 'assistant', content: reply });
+        renderChatMessages();
+        speakTextIfEnabled(reply);
+      }
+    }
+
+    async function sendToLiveNetlifyBackend() {
+      const endpoint = document.getElementById('endpoint-url').value.trim() || '/.netlify/functions/chat';
+      const model = document.getElementById('model-selector').value;
+      const leagueContext = buildCompactLeagueContext();
+
+      chatHistory.push({ role: 'assistant', content: 'Analyzing your league data with ' + model + '...', isLoading: true });
+      renderChatMessages();
+
+      try {
+        const cleanMessages = chatHistory
+          .filter(m => !m.isLoading)
+          .map(m => ({ role: m.role, content: m.content }));
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, messages: cleanMessages, leagueContext })
+        });
+
+        const data = await res.json();
+        chatHistory = chatHistory.filter(m => !m.isLoading);
+
+        if (!res.ok || data.error) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        const reply = data.reply || 'No response returned.';
+        chatHistory.push({ role: 'assistant', content: reply });
+        speakTextIfEnabled(reply);
       } catch (err) {
         chatHistory = chatHistory.filter(m => !m.isLoading);
         chatHistory.push({
@@ -547,6 +1450,23 @@ Phil Collins - In the Air Tonight</textarea>
         });
       }
       renderChatMessages();
+    }
+
+    function generateLocalStrategyResponse(userQuery) {
+      const ctx = buildCompactLeagueContext();
+      const q = userQuery.toLowerCase();
+      const hhNames = ctx.heavyHitters.slice(0, 5).map(v => v.name).join(', ') || 'your Heavy Hitters';
+      const specNames = ctx.twoPointSpecialists.slice(0, 5).map(v => v.name).join(', ') || 'your 2-Point Specialists';
+
+      if (q.includes('blurb') || q.includes('comment')) {
+        return `### Submission Comment Options\n> **"Bond theme meets grunge royalty—Chris Cornell wrote and recorded 'You Know My Name' solo for Casino Royale, proving he didn't need Soundgarden or Audioslave behind him to blow the roof off."**\n\n*Why it works:* Highlights originality (avoiding any cover penalty) and hooks narrative voters like **${hhNames}**.`;
+      }
+
+      if (q.includes('nothing compares') || q.includes('cover')) {
+        return `### Cover Risk vs. Original Composition\n- **Chris Cornell — "You Know My Name" (Est. 23–27 pts):** Original *Casino Royale* anthem that locks in 2s from **${specNames}** and 3–4s from **${hhNames}**.\n- **Chris Cornell — "Nothing Compares 2 U" (Est. 17–20 pts):** Incredible vocal showcase, but purists in your league dock points on covers compared to iconic originals.`;
+      }
+
+      return `### Offline League Strategy Snapshot\n- **Target Podium Score:** ~**${ctx.leagueBenchmarks.podiumCutoff || 22}+ pts** (League avg: ${ctx.leagueBenchmarks.avgSongScore || 17.5} pts).\n- **2-Point Floor (${specNames}):** Reward high-energy, recognizable tracks with zero cover-song baggage.\n- **Heavy-Hitter Ceiling (${hhNames}):** Drop 3–5 pt spikes on dramatic vocal moments or unforgettable intros (like **Chris Cornell's "You Know My Name"** or **Phil Collins' "In the Air Tonight"**).\n\n*Tip: Toggle **Live AI Mode** ON once deployed on Netlify for open-ended Gemini 2.5 Flash brainstorming!*`;
     }
 
     function renderChatMessages() {
@@ -609,11 +1529,6 @@ Phil Collins - In the Air Tonight</textarea>
     function copyContextPayload() {
       const text = document.getElementById('payload-preview').textContent;
       copyTextFallback(text, 'Copied compact league context JSON to clipboard!');
-    }
-
-    function copyFunctionCode() {
-      const text = document.getElementById('netlify-fn-code').textContent;
-      copyTextFallback(text, 'Copied netlify/functions/chat.mjs to clipboard!');
     }
 
     function showToast(message, color = 'indigo') {
