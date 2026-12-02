@@ -885,8 +885,17 @@ Phil Collins - In the Air Tonight</textarea>
       const arcWeight = mode === 'current_only' ? 0 : 1.0;
 
       const compMap = new Map();
+      const currentCompIds = new Set();
       if (arcWeight > 0) arc.competitors.forEach(c => compMap.set(c.ID, c.Name));
-      if (curWeight > 0) cur.competitors.forEach(c => compMap.set(c.ID, c.Name));
+      if (curWeight > 0) {
+        cur.competitors.forEach(c => {
+          compMap.set(c.ID, c.Name);
+          currentCompIds.add(c.ID);
+        });
+      }
+      // Also mark anyone who submitted or voted in the current season as an active current player
+      cur.submissions.forEach(s => { if (s['Submitter ID']) currentCompIds.add(s['Submitter ID']); });
+      cur.votes.forEach(v => { if (v['Voter ID']) currentCompIds.add(v['Voter ID']); });
 
       const roundMap = new Map();
       if (arcWeight > 0) arc.rounds.forEach(r => roundMap.set(r.ID, { ...r, season: 'Archive' }));
@@ -935,6 +944,7 @@ Phil Collins - In the Air Tonight</textarea>
       const voterStats = Array.from(voterMap.values()).map(v => {
         const twoPlusPct = v.weightedCount > 0 ? Math.round((v.twoPlusWeighted / v.weightedCount) * 1000) / 10 : 0;
         const highShare = v.rawCount > 0 ? ((v.dist[3] + v.dist[4] + v.dist[5]) / v.rawCount) : 0;
+        const isCurrentRoster = currentCompIds.size === 0 || currentCompIds.has(v.id);
 
         let archetype = 'Balanced Voter';
         if (v.maxPts >= 4 || highShare >= 0.25) {
@@ -945,7 +955,7 @@ Phil Collins - In the Air Tonight</textarea>
           archetype = 'Flat-Spreader';
         }
 
-        return { ...v, twoPlusPct, archetype };
+        return { ...v, twoPlusPct, archetype, isCurrentRoster };
       });
 
       // Enrich Submissions with Unweighted Raw Scores for Round Explorer
@@ -1022,7 +1032,9 @@ Phil Collins - In the Air Tonight</textarea>
         roundSummaries,
         leagueStats: {
           totalCompetitors: compMap.size,
-          activeVoters: voterStats.length,
+          currentRosterSize: currentCompIds.size || compMap.size,
+          activeVoters: voterStats.filter(v => v.isCurrentRoster).length,
+          totalHistoricalVoters: voterStats.length,
           totalRounds: roundMap.size,
           totalVotesCast: rawVotesAll.length,
           avgSongScore,
@@ -1110,8 +1122,15 @@ Phil Collins - In the Air Tonight</textarea>
         }).join(' ');
 
         return `
-          <tr class="hover:bg-slate-800/60 transition">
-            <td class="py-3.5 px-4 sm:px-6 font-semibold text-white">${escapeHtml(v.name)}</td>
+          <tr class="hover:bg-slate-800/60 transition ${v.isCurrentRoster ? '' : 'opacity-65'}">
+            <td class="py-3.5 px-4 sm:px-6 font-semibold text-white">
+              <div class="flex items-center gap-2">
+                <span>${escapeHtml(v.name)}</span>
+                ${v.isCurrentRoster
+                  ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Active</span>'
+                  : '<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-700/70 text-slate-400 border border-slate-600">Past Only</span>'}
+              </div>
+            </td>
             <td class="py-3.5 px-4">
               <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeStyles[v.archetype]}">
                 ${v.archetype}
@@ -1220,21 +1239,35 @@ Phil Collins - In the Air Tonight</textarea>
     // -------------------------------------------------------------------------
     function buildCompactLeagueContext() {
       const { leagueStats, voterStats, enrichedSubmissions } = analyticsCache;
+      const activeVoters = voterStats.filter(v => v.isCurrentRoster);
+      const pastOnlyVoters = voterStats.filter(v => !v.isCurrentRoster);
+
       return {
         roundConfig: {
           theme: document.getElementById('cfg-theme')?.value || '',
           rules: document.getElementById('cfg-desc')?.value || '',
           candidates: (document.getElementById('cfg-candidates')?.value || '').split('\n').map(s => s.trim()).filter(Boolean)
         },
-        leagueBenchmarks: leagueStats,
-        heavyHitters: voterStats
-          .filter(v => v.archetype === 'Heavy Hitter')
-          .slice(0, 10)
-          .map(v => ({ name: v.name, maxPts: v.maxPts, twoPlusPct: v.twoPlusPct })),
-        twoPointSpecialists: voterStats
-          .filter(v => v.archetype === '2-Point Specialist')
-          .slice(0, 10)
-          .map(v => ({ name: v.name, twoPlusRaw: v.twoPlusRaw, twoPlusPct: v.twoPlusPct })),
+        leagueBenchmarks: {
+          ...leagueStats,
+          note: 'Only activeCurrentRoster voters can cast votes in the current season. Their stats incorporate blended historical + current data.'
+        },
+        activeCurrentRoster: {
+          heavyHitters: activeVoters
+            .filter(v => v.archetype === 'Heavy Hitter')
+            .map(v => ({ name: v.name, maxPts: v.maxPts, twoPlusPct: v.twoPlusPct })),
+          twoPointSpecialists: activeVoters
+            .filter(v => v.archetype === '2-Point Specialist')
+            .map(v => ({ name: v.name, twoPlusRaw: v.twoPlusRaw, twoPlusPct: v.twoPlusPct })),
+          flatSpreadersAndOthers: activeVoters
+            .filter(v => v.archetype !== 'Heavy Hitter' && v.archetype !== '2-Point Specialist')
+            .map(v => ({ name: v.name, archetype: v.archetype, twoPlusPct: v.twoPlusPct }))
+        },
+        inactiveArchiveOnlyVoters: pastOnlyVoters.map(v => ({
+          name: v.name,
+          archetype: v.archetype,
+          note: 'Historical benchmark only — NOT in current season roster'
+        })),
         topHistoricalTracks: enrichedSubmissions.slice(0, 8).map(s => ({
           title: s.title,
           artists: s.artists,
@@ -1441,8 +1474,8 @@ Phil Collins - In the Air Tonight</textarea>
     function generateLocalStrategyResponse(userQuery) {
       const ctx = buildCompactLeagueContext();
       const q = userQuery.toLowerCase();
-      const hhNames = ctx.heavyHitters.slice(0, 5).map(v => v.name).join(', ') || 'your Heavy Hitters';
-      const specNames = ctx.twoPointSpecialists.slice(0, 5).map(v => v.name).join(', ') || 'your 2-Point Specialists';
+      const hhNames = ctx.activeCurrentRoster.heavyHitters.slice(0, 5).map(v => v.name).join(', ') || 'your active Heavy Hitters';
+      const specNames = ctx.activeCurrentRoster.twoPointSpecialists.slice(0, 5).map(v => v.name).join(', ') || 'your active 2-Point Specialists';
 
       if (q.includes('blurb') || q.includes('comment')) {
         return `### Submission Comment Options\n> **"Bond theme meets grunge royalty—Chris Cornell wrote and recorded 'You Know My Name' solo for Casino Royale, proving he didn't need Soundgarden or Audioslave behind him to blow the roof off."**\n\n*Why it works:* Highlights originality (avoiding any cover penalty) and hooks narrative voters like **${hhNames}**.`;
