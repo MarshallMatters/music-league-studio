@@ -4,7 +4,7 @@ export default async (req) => {
   }
 
   try {
-    const { model = "gemini-2.5-flash", messages = [], leagueContext = {} } = await req.json();
+    const { model = "gemini-3.5-flash-lite", messages = [], leagueContext = {} } = await req.json();
 
     const systemPrompt = `You are an expert Music League Strategy Co-Pilot.
 Analyze the user's league data (voter archetypes, round averages, cover penalties, backstory bonuses) and recommend specific songs/artists that bridge Heavy Hitters (3-5 pt voters) and 2-Point Specialists without triggering "obvious pick" fatigue.
