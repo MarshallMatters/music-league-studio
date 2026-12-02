@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#090d16" />
   <link id="app-favicon" rel="icon" type="image/png" href="./app-icon.png" />
   <link id="apple-touch-icon-link" rel="apple-touch-icon" sizes="180x180" href="./app-icon.png" />
-  <link id="pwa-manifest-link" rel="manifest" href="" />
+  <link rel="manifest" href="./manifest.json" />
   <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -677,36 +677,12 @@ Phil Collins - In the Air Tonight</textarea>
     };
 
     window.addEventListener('DOMContentLoaded', () => {
-      setupMobileManifest();
       setupDragAndDrop();
       setupVoiceRecognition();
       loadFromLocalStorage();
       updateBucketInfoBanner();
       initChatWelcome();
     });
-
-    // Configures the Web App Manifest to point directly to your uploaded app-icon.png file
-    function setupMobileManifest() {
-      try {
-        const iconUrl = new URL('./app-icon.png', window.location.href).href;
-        const manifestObj = {
-          name: 'Music League Strategy Studio',
-          short_name: 'Strategy Studio',
-          start_url: '.',
-          display: 'standalone',
-          background_color: '#090d16',
-          theme_color: '#090d16',
-          icons: [
-            { src: iconUrl, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
-          ]
-        };
-        const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
-        const manifestLink = document.getElementById('pwa-manifest-link');
-        if (manifestLink) manifestLink.href = URL.createObjectURL(manifestBlob);
-      } catch (err) {
-        console.warn('Could not configure PWA manifest:', err);
-      }
-    }
 
     function loadFromLocalStorage() {
       try {
