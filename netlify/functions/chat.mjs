@@ -4,71 +4,119 @@ export default async (req) => {
   }
 
   try {
-    const { model = "gemini-3-flash-preview", messages = [], leagueContext = {} } = await req.json();
+    const { model = "gemini-2.5-flash", messages = [], leagueContext = {} } = await req.json();
 
-    const systemPrompt = `You are a conversational, insightful Music League strategy partner.
-Engage in natural back-and-forth brainstorming with the user—helping them explore artists, weigh risk vs. reward, and calibrate "just enough spice" for their league.
-Use the compact leagueContext (voter archetypes, round averages, cover penalties, and current round theme) to back up your ideas with specific voter names and point targets.
-League Context: ${JSON.stringify(leagueContext)}`;
+    const systemPrompt = `You are an expert Music League Strategy Co-Pilot.
+Analyze the user's league data (voter archetypes, round averages, cover penalties, backstory bonuses) and recommend specific songs/artists that bridge Heavy Hitters (3-5 pt voters) and 2-Point Specialists without triggering "obvious pick" fatigue.
+Be conversational, concise, data-driven, and always offer to draft short submission comments.
 
-    // Route to Google Gemini API
+LEAGUE CONTEXT JSON:
+${JSON.stringify(leagueContext)}`;
+
+    let replyText = "";
+
     if (model.startsWith("gemini")) {
       const apiKey = process.env.GEMINI_API_KEY;
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const contents = messages.map((m) => ({
+      if (!apiKey) {
+        return Response.json(
+          { error: "GEMINI_API_KEY is missing in Netlify Environment Variables." },
+          { status: 500 }
+        );
+      }
+
+      const geminiContents = messages.map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }],
+        parts: [{ text: m.content }]
       }));
 
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents,
-        }),
-      });
-      const data = await res.json();
-      const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No response from Gemini.";
-      return Response.json({ reply });
-    }
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: geminiContents,
+            generationConfig: { temperature: 0.7 }
+          })
+        }
+      );
 
-    // Route to Anthropic Claude API
-    if (model.startsWith("claude")) {
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        return Response.json(
+          { error: data?.error?.message || `Gemini API returned HTTP ${res.status}` },
+          { status: res.status || 500 }
+        );
+      }
+
+      replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No response from Gemini.";
+    } else if (model.startsWith("claude")) {
+      const apiKey = process.env.ANTHROPIC_API_KEY;
+      if (!apiKey) {
+        return Response.json(
+          { error: "ANTHROPIC_API_KEY is missing in Netlify Environment Variables." },
+          { status: 500 }
+        );
+      }
+
       const res = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-api-key": process.env.ANTHROPIC_API_KEY,
-          "anthropic-version": "2023-06-01",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01"
         },
         body: JSON.stringify({
           model,
           max_tokens: 1024,
           system: systemPrompt,
-          messages,
-        }),
+          messages: messages.map((m) => ({ role: m.role, content: m.content }))
+        })
       });
+
       const data = await res.json();
-      const reply = data?.content?.[0]?.text || "No response from Claude.";
-      return Response.json({ reply });
+      if (!res.ok || data.error) {
+        return Response.json(
+          { error: data?.error?.message || `Anthropic API returned HTTP ${res.status}` },
+          { status: res.status || 500 }
+        );
+      }
+
+      replyText = data?.content?.[0]?.text || "No response from Claude.";
+    } else {
+      const apiKey = process.env.OPENAI_API_KEY;
+      if (!apiKey) {
+        return Response.json(
+          { error: "OPENAI_API_KEY is missing in Netlify Environment Variables." },
+          { status: 500 }
+        );
+      }
+
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "system", content: systemPrompt }, ...messages]
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        return Response.json(
+          { error: data?.error?.message || `OpenAI API returned HTTP ${res.status}` },
+          { status: res.status || 500 }
+        );
+      }
+
+      replyText = data?.choices?.[0]?.message?.content || "No response from OpenAI.";
     }
 
-    // Route to OpenAI-compatible API
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: "system", content: systemPrompt }, ...messages],
-      }),
-    });
-    const data = await res.json();
-    const reply = data?.choices?.[0]?.message?.content || "No response from OpenAI.";
-    return Response.json({ reply });
+    return Response.json({ reply: replyText });
   } catch (err) {
     return Response.json({ error: err.message }, { status: 500 });
   }
