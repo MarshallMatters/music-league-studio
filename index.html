@@ -234,6 +234,9 @@
             <button onclick="pushToCloud(false)" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition" title="Force push current device data to cloud">
               Push Now
             </button>
+            <button id="undo-sync-btn" onclick="restorePreSyncSnapshot()" class="hidden px-3 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-semibold transition" title="Restore data that was on this device before the last cloud pull">
+              Undo Pull
+            </button>
           </div>
         </div>
       </div>
@@ -312,12 +315,13 @@
 
         <!-- Legend Bar -->
         <div class="px-5 py-2.5 bg-slate-900/70 border-b border-slate-800 flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
-          <span class="font-semibold text-slate-300">Point Pill Legend:</span>
-          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-slate-600"></span> 1 pt</span>
+          <span class="font-semibold text-slate-300">Stacked Point Share Legend:</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-slate-500"></span> 1 pt</span>
           <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-500"></span> 2 pts</span>
           <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-purple-500"></span> 3 pts</span>
           <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500"></span> 4 pts</span>
           <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-rose-500"></span> 5+ pts</span>
+          <span class="text-slate-500 ml-auto hidden sm:inline">Bar widths represent % of each voter's total points assigned</span>
         </div>
 
         <div class="overflow-x-auto">
@@ -330,7 +334,7 @@
                 <th class="py-3.5 px-4 font-semibold text-center">Total Voted</th>
                 <th class="py-3.5 px-4 font-semibold text-center">% at 2+ Pts</th>
                 <th class="py-3.5 px-4 font-semibold text-center">Max Pt</th>
-                <th class="py-3.5 px-4 sm:px-6 font-semibold min-w-[200px]">Point Distribution & Breakdown</th>
+                <th class="py-3.5 px-4 sm:px-6 font-semibold min-w-[230px]">Point Allocation Stacked Bar</th>
               </tr>
             </thead>
             <tbody id="voter-table-body" class="divide-y divide-slate-800 text-xs sm:text-sm">
@@ -557,6 +561,7 @@ Phil Collins - In the Air Tonight</textarea>
     // 1. GLOBAL STATE & PERSISTENCE (DUAL-BUCKET MULTI-SEASON STORE + CLOUD SYNC)
     // -------------------------------------------------------------------------
     const STORAGE_KEY = 'music_league_strategy_store_v2';
+    const PRE_SYNC_BACKUP_KEY = 'music_league_pre_sync_snapshot_v1';
     const SYNC_KEY_STORAGE = 'music_league_cloud_sync_key_v1';
 
     const emptyBucket = () => ({ rounds: [], competitors: [], submissions: [], votes: [] });
@@ -609,64 +614,48 @@ Phil Collins - In the Air Tonight</textarea>
           { 'Spotify URI': 'uri:6', Title: 'There Are Worse Things I Could Do', 'Artist(s)': 'Stockard Channing', 'Submitter ID': 'c11', 'Round ID': 'r_bb', Comment: 'Rizzo steals the entire movie.' }
         ],
         votes: [
-          // Matt L (2-Point Specialist)
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:3', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:5', 'Voter ID': 'c1', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // Cait H (2-Point Specialist)
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c2', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:3', 'Voter ID': 'c2', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:6', 'Voter ID': 'c2', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // Chris Pifer (2-Point Specialist)
           { 'Spotify URI': 'uri:3', 'Voter ID': 'c3', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: 'Hadestown never misses.' },
           { 'Spotify URI': 'uri:4', 'Voter ID': 'c3', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:5', 'Voter ID': 'c3', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c3', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
-          // Alyse (Heavy Hitter)
           { 'Spotify URI': 'uri:6', 'Voter ID': 'c4', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c4', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:4', 'Voter ID': 'c4', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // Ciera Cueva (Heavy Hitter)
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c5', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: 'He had it coming!' },
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c5', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:6', 'Voter ID': 'c5', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // JakeB (Heavy Hitter)
           { 'Spotify URI': 'uri:4', 'Voter ID': 'c6', 'Points Assigned': 4, 'Round ID': 'r_bb', Comment: 'Chills every single time.' },
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c6', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:5', 'Voter ID': 'c6', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
-          // emmyy115 (Heavy Hitter)
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c7', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:3', 'Voter ID': 'c7', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c7', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // ellington ann (Heavy Hitter)
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c8', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:5', 'Voter ID': 'c8', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // kyliekohrs (Heavy Hitter)
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c9', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:5', 'Voter ID': 'c9', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // knicb (2-Point Specialist)
           { 'Spotify URI': 'uri:3', 'Voter ID': 'c10', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:4', 'Voter ID': 'c10', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
-          // schamscham (Heavy Hitter)
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c11', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: 'Iconic.' },
           { 'Spotify URI': 'uri:6', 'Voter ID': 'c11', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: 'Best song in Grease.' },
-          // Shawn Abadie (Heavy Hitter)
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c12', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:6', 'Voter ID': 'c12', 'Points Assigned': 3, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:4', 'Voter ID': 'c12', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // Eric Remington & Marc Lester (2-Point Specialists)
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c13', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:5', 'Voter ID': 'c13', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c14', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:3', 'Voter ID': 'c14', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // David Gheith
           { 'Spotify URI': 'uri:5', 'Voter ID': 'c15', 'Points Assigned': 5, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:6', 'Voter ID': 'c15', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
-          // itsmebekka
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c16', 'Points Assigned': 2, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c16', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: 'Prefer the original cast over cover versions!' },
-          // Flat-Spreaders (1-Point Sprinklers)
           { 'Spotify URI': 'uri:1', 'Voter ID': 'c18', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:2', 'Voter ID': 'c18', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
           { 'Spotify URI': 'uri:3', 'Voter ID': 'c19', 'Points Assigned': 1, 'Round ID': 'r_bb', Comment: '' },
@@ -706,10 +695,29 @@ Phil Collins - In the Air Tonight</textarea>
       setupDragAndDrop();
       setupVoiceRecognition();
       loadFromLocalStorage();
+      checkUndoSnapshotAvailable();
       initCloudSync();
       updateBucketInfoBanner();
       initChatWelcome();
     });
+
+    function loadFromLocalStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.current && parsed.archive) {
+            seasonStore = parsed;
+            runAnalyticsEngine();
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn('Could not load saved season store:', e);
+      }
+      loadSampleData(true);
+    }
+
     function saveToLocalStorage(skipCloudPush = false) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(seasonStore));
@@ -721,8 +729,52 @@ Phil Collins - In the Air Tonight</textarea>
       }
     }
 
+    function storeHasRealData(storeObj) {
+      if (!storeObj) return false;
+      const curCount = (storeObj.current?.rounds?.length || 0) + (storeObj.current?.submissions?.length || 0);
+      const arcCount = (storeObj.archive?.rounds?.length || 0) + (storeObj.archive?.submissions?.length || 0);
+      return (curCount + arcCount) > 0;
+    }
+
+    function savePreSyncSnapshot() {
+      try {
+        if (storeHasRealData(seasonStore)) {
+          localStorage.setItem(PRE_SYNC_BACKUP_KEY, JSON.stringify(seasonStore));
+          checkUndoSnapshotAvailable();
+        }
+      } catch (e) {}
+    }
+
+    function checkUndoSnapshotAvailable() {
+      const btn = document.getElementById('undo-sync-btn');
+      if (!btn) return;
+      try {
+        const snap = localStorage.getItem(PRE_SYNC_BACKUP_KEY);
+        if (snap) btn.classList.remove('hidden');
+      } catch (e) {}
+    }
+
+    function restorePreSyncSnapshot() {
+      try {
+        const snap = localStorage.getItem(PRE_SYNC_BACKUP_KEY);
+        if (!snap) {
+          showToast('No pre-sync snapshot found on this device.', 'amber');
+          return;
+        }
+        const parsed = JSON.parse(snap);
+        if (parsed && parsed.current && parsed.archive) {
+          seasonStore = parsed;
+          saveToLocalStorage(true);
+          runAnalyticsEngine();
+          showToast('Restored your pre-sync data! Click "Push Now" if you want to save it to the cloud.', 'emerald');
+        }
+      } catch (e) {
+        showToast('Could not restore snapshot.', 'rose');
+      }
+    }
+
     // -------------------------------------------------------------------------
-    // 1B. CROSS-DEVICE NETLIFY BLOBS CLOUD SYNC
+    // 1B. CROSS-DEVICE NETLIFY BLOBS CLOUD SYNC (SAFEGUARDED AGAINST OVERWRITES)
     // -------------------------------------------------------------------------
     function getSavedSyncKey() {
       try {
@@ -758,31 +810,33 @@ Phil Collins - In the Air Tonight</textarea>
 
     async function connectAndPullCloud() {
       const input = document.getElementById('cloud-sync-key');
-      const key = (input?.value || '').trim();
+      const key = (input?.value || '').trim().toLowerCase();
       if (key.length < 4) {
         showToast('Enter a Sync Key with at least 4 characters (e.g., your-league-name).', 'amber');
         return;
       }
+      input.value = key;
       try {
         localStorage.setItem(SYNC_KEY_STORAGE, key);
       } catch (e) {}
 
-      const pulled = await pullFromCloud(key, false);
-      if (pulled === 'empty') {
-        // First time using this key—upload this device's existing data to initialize the cloud locker
-        await pushToCloud(false);
-      }
+      await pullFromCloud(key, false);
     }
 
     async function pullFromCloud(syncKey, silent = false) {
       setSyncStatusUI('Syncing...', 'syncing');
       try {
         const res = await fetch(`/.netlify/functions/sync?key=${encodeURIComponent(syncKey)}`);
-        const data = await res.json();
+        const rawText = await res.text();
+        if (rawText.trim().startsWith('<!DOCTYPE') || rawText.trim().startsWith('<html')) {
+          throw new Error('sync.mjs function not deployed yet (404 HTML returned)');
+        }
+        const data = JSON.parse(rawText);
         if (!res.ok || data.error) {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
-        if (data.found && data.store && data.store.current && data.store.archive) {
+        if (data.found && data.store && storeHasRealData(data.store)) {
+          savePreSyncSnapshot();
           seasonStore = {
             current: data.store.current,
             archive: data.store.archive
@@ -794,7 +848,8 @@ Phil Collins - In the Air Tonight</textarea>
           if (!silent) showToast('Pulled latest league data from cloud!', 'emerald');
           return 'pulled';
         } else {
-          setSyncStatusUI(`Ready (${syncKey})`, 'connected', `Cloud locker "${syncKey}" is empty—pushing this device's data now.`);
+          setSyncStatusUI(`Empty Locker (${syncKey})`, 'connected', `Cloud locker "${syncKey}" has no saved data yet. Click "Push Now" on the device that holds your CSVs!`);
+          if (!silent) showToast(`Cloud locker "${syncKey}" is empty—click "Push Now" on the device with your data.`, 'amber');
           return 'empty';
         }
       } catch (err) {
@@ -807,6 +862,10 @@ Phil Collins - In the Air Tonight</textarea>
     async function pushToCloud(silent = true) {
       const syncKey = getSavedSyncKey();
       if (!syncKey || syncKey.length < 4) return;
+      if (!storeHasRealData(seasonStore)) {
+        if (!silent) showToast('Cannot push empty data to cloud—load your CSVs first.', 'amber');
+        return;
+      }
       setSyncStatusUI('Saving to Cloud...', 'syncing');
       try {
         const res = await fetch(`/.netlify/functions/sync?key=${encodeURIComponent(syncKey)}`, {
@@ -814,7 +873,11 @@ Phil Collins - In the Air Tonight</textarea>
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ store: seasonStore })
         });
-        const data = await res.json();
+        const rawText = await res.text();
+        if (rawText.trim().startsWith('<!DOCTYPE') || rawText.trim().startsWith('<html')) {
+          throw new Error('sync.mjs function not deployed yet (404 HTML returned)');
+        }
+        const data = JSON.parse(rawText);
         if (!res.ok || data.error) {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
@@ -835,13 +898,15 @@ Phil Collins - In the Air Tonight</textarea>
     }
 
     function clearSavedData() {
+      savePreSyncSnapshot();
       seasonStore = { current: emptyBucket(), archive: emptyBucket() };
-      saveToLocalStorage();
+      saveToLocalStorage(true);
       runAnalyticsEngine();
-      showToast('Cleared all stored seasons.', 'rose');
+      showToast('Cleared local seasons (cloud locker untouched until you Push Now).', 'rose');
     }
 
     function clearBucket(bucketKey) {
+      savePreSyncSnapshot();
       seasonStore[bucketKey] = emptyBucket();
       saveToLocalStorage();
       runAnalyticsEngine();
@@ -1033,7 +1098,6 @@ Phil Collins - In the Air Tonight</textarea>
           currentCompIds.add(c.ID);
         });
       }
-      // Also mark anyone who submitted or voted in the current season as an active current player
       cur.submissions.forEach(s => { if (s['Submitter ID']) currentCompIds.add(s['Submitter ID']); });
       cur.votes.forEach(v => { if (v['Voter ID']) currentCompIds.add(v['Voter ID']); });
 
@@ -1064,13 +1128,16 @@ Phil Collins - In the Air Tonight</textarea>
             twoPlusWeighted: 0,
             twoPlusRaw: 0,
             maxPts: 0,
+            totalPtsRaw: 0,
             totalPtsWeighted: 0,
-            dist: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
+            dist: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+            ptsByTier: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }
           });
         }
         const entry = voterMap.get(vid);
         entry.rawCount += 1;
         entry.weightedCount += w;
+        entry.totalPtsRaw += pts;
         entry.totalPtsWeighted += pts * w;
         if (pts >= 2) {
           entry.twoPlusWeighted += w;
@@ -1078,7 +1145,10 @@ Phil Collins - In the Air Tonight</textarea>
         }
         if (pts > entry.maxPts) entry.maxPts = pts;
         const bucketPt = pts >= 5 ? 5 : (pts <= 1 ? 1 : pts);
-        if (pts > 0) entry.dist[bucketPt] = (entry.dist[bucketPt] || 0) + 1;
+        if (pts > 0) {
+          entry.dist[bucketPt] = (entry.dist[bucketPt] || 0) + 1;
+          entry.ptsByTier[bucketPt] = (entry.ptsByTier[bucketPt] || 0) + pts;
+        }
       });
 
       const voterStats = Array.from(voterMap.values()).map(v => {
@@ -1189,7 +1259,6 @@ Phil Collins - In the Air Tonight</textarea>
     function updateDashboardUI() {
       const { leagueStats, roundSummaries } = analyticsCache;
 
-      // Update Header Badge & KPIs
       const badge = document.getElementById('dataset-badge');
       badge.classList.remove('hidden');
       badge.textContent = `${leagueStats.totalRounds} Rounds • ${leagueStats.activeVoters} Voters`;
@@ -1201,7 +1270,6 @@ Phil Collins - In the Air Tonight</textarea>
       document.getElementById('kpi-avg-score').textContent = leagueStats.avgSongScore ? `${leagueStats.avgSongScore} pts` : '—';
       document.getElementById('kpi-podium').textContent = leagueStats.podiumCutoff ? `${leagueStats.podiumCutoff}+ pts` : '—';
 
-      // Populate Round Dropdown
       const roundSel = document.getElementById('round-selector');
       const prevRound = roundSel.value;
       roundSel.innerHTML = '<option value="ALL">All Rounds (Top Tracks)</option>' +
@@ -1216,7 +1284,7 @@ Phil Collins - In the Air Tonight</textarea>
     }
 
     // -------------------------------------------------------------------------
-    // 4. VOTER ARCHETYPE MATRIX RENDERER
+    // 4. VOTER ARCHETYPE MATRIX RENDERER (STACKED POINT BAR CHART)
     // -------------------------------------------------------------------------
     function renderVoterTable() {
       const tbody = document.getElementById('voter-table-body');
@@ -1247,19 +1315,51 @@ Phil Collins - In the Air Tonight</textarea>
         'Balanced Voter': 'bg-slate-700/60 text-slate-300 border-slate-600'
       };
 
+      const tierConfig = [
+        { pt: 1, barClass: 'bg-slate-500 text-slate-100', textClass: 'text-slate-400', label: '1pt' },
+        { pt: 2, barClass: 'bg-indigo-500 text-white', textClass: 'text-indigo-300', label: '2pt' },
+        { pt: 3, barClass: 'bg-purple-500 text-white', textClass: 'text-purple-300', label: '3pt' },
+        { pt: 4, barClass: 'bg-amber-500 text-slate-950 font-bold', textClass: 'text-amber-300', label: '4pt' },
+        { pt: 5, barClass: 'bg-rose-500 text-white font-bold', textClass: 'text-rose-300', label: '5+pt' }
+      ];
+
       tbody.innerHTML = list.map(v => {
-        const pills = [1, 2, 3, 4, 5].map(pt => {
-          const cnt = v.dist[pt] || 0;
-          if (!cnt) return '';
-          const colors = {
-            1: 'bg-slate-700 text-slate-200',
-            2: 'bg-indigo-600 text-white',
-            3: 'bg-purple-600 text-white',
-            4: 'bg-amber-500 text-slate-950 font-bold',
-            5: 'bg-rose-500 text-white font-bold'
-          };
-          return `<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono ${colors[pt]}">${cnt}×${pt}pt</span>`;
-        }).join(' ');
+        const totalPts = v.totalPtsRaw || [1, 2, 3, 4, 5].reduce((sum, pt) => sum + (v.dist[pt] || 0) * pt, 0);
+
+        let stackedChartHtml = '<span class="text-slate-500 text-xs">No positive votes</span>';
+        if (totalPts > 0) {
+          const segmentsHtml = tierConfig.map(t => {
+            const voteCount = v.dist[t.pt] || 0;
+            const tierPts = v.ptsByTier?.[t.pt] ?? (voteCount * t.pt);
+            if (!tierPts) return '';
+            const pct = (tierPts / totalPts) * 100;
+            const pctRounded = Math.round(pct);
+            const showInlineLabel = pct >= 14;
+            const tooltip = `${t.label} votes: ${voteCount} song${voteCount === 1 ? '' : 's'} = ${tierPts} pts (${pctRounded}% of total points)`;
+            return `<div style="width: ${pct.toFixed(2)}%" title="${tooltip}" class="h-full ${t.barClass} flex items-center justify-center text-[10px] font-mono leading-none transition-all duration-300 first:rounded-l-md last:rounded-r-md border-r border-slate-950/50 last:border-r-0 select-none overflow-hidden">${showInlineLabel ? `${tierPts}p` : ''}</div>`;
+          }).join('');
+
+          const summaryCaption = tierConfig
+            .filter(t => (v.dist[t.pt] || 0) > 0)
+            .map(t => {
+              const cnt = v.dist[t.pt];
+              const pts = v.ptsByTier?.[t.pt] ?? (cnt * t.pt);
+              return `<span class="${t.textClass}">${cnt}×${t.pt}pt (${pts}p)</span>`;
+            })
+            .join('<span class="text-slate-600"> · </span>');
+
+          stackedChartHtml = `
+            <div class="w-full min-w-[210px] max-w-[320px] space-y-1.5">
+              <div class="w-full h-5 bg-slate-900/90 rounded-md p-[1.5px] border border-slate-700/80 flex items-stretch overflow-hidden shadow-inner">
+                ${segmentsHtml}
+              </div>
+              <div class="flex items-center justify-between gap-2 text-[10px] font-mono leading-tight">
+                <div class="truncate">${summaryCaption}</div>
+                <span class="text-slate-400 font-semibold shrink-0">${totalPts}p tot</span>
+              </div>
+            </div>
+          `;
+        }
 
         return `
           <tr class="hover:bg-slate-800/60 transition ${v.isCurrentRoster ? '' : 'opacity-65'}">
@@ -1281,7 +1381,7 @@ Phil Collins - In the Air Tonight</textarea>
             <td class="py-3.5 px-4 text-center font-mono font-semibold text-white">${v.twoPlusPct}%</td>
             <td class="py-3.5 px-4 text-center font-mono font-bold ${v.maxPts >= 4 ? 'text-amber-400' : 'text-slate-300'}">${v.maxPts}</td>
             <td class="py-3.5 px-4 sm:px-6">
-              <div class="flex flex-wrap gap-1.5">${pills || '<span class="text-slate-500 text-xs">No positive votes</span>'}</div>
+              ${stackedChartHtml}
             </td>
           </tr>
         `;
