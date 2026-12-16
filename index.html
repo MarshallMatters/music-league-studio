@@ -211,6 +211,31 @@
             <button onclick="clearBucket('archive')" class="text-[11px] text-slate-400 hover:text-rose-400 px-2 py-1 rounded hover:bg-slate-800 transition">Clear</button>
           </div>
         </div>
+
+        <!-- Cross-Device Netlify Cloud Sync Bar -->
+        <div class="mt-4 p-3.5 rounded-xl bg-slate-900/90 border border-emerald-500/30 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="flex items-start sm:items-center gap-2.5">
+            <div class="p-2 rounded-lg bg-emerald-500/15 text-emerald-400 shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/></svg>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-bold text-white">Desktop & Mobile Cloud Sync</span>
+                <span id="cloud-sync-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">Not Connected</span>
+              </div>
+              <p id="cloud-sync-desc" class="text-[11px] text-slate-400 mt-0.5">Enter the same private Sync Key on your desktop & phone to automatically sync uploads across both devices.</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <input id="cloud-sync-key" type="text" placeholder="e.g., my-league-2026" class="bg-slate-800 border border-slate-700 text-white text-xs font-mono rounded-lg px-3 py-2 w-40 sm:w-44 focus:outline-none focus:border-emerald-500" />
+            <button onclick="connectAndPullCloud()" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+              Connect & Pull
+            </button>
+            <button onclick="pushToCloud(false)" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition" title="Force push current device data to cloud">
+              Push Now
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- KPI Summary Cards -->
@@ -529,9 +554,10 @@ Phil Collins - In the Air Tonight</textarea>
   <!-- ===================================================================== -->
   <script>
     // -------------------------------------------------------------------------
-    // 1. GLOBAL STATE & PERSISTENCE (DUAL-BUCKET MULTI-SEASON STORE)
+    // 1. GLOBAL STATE & PERSISTENCE (DUAL-BUCKET MULTI-SEASON STORE + CLOUD SYNC)
     // -------------------------------------------------------------------------
     const STORAGE_KEY = 'music_league_strategy_store_v2';
+    const SYNC_KEY_STORAGE = 'music_league_cloud_sync_key_v1';
 
     const emptyBucket = () => ({ rounds: [], competitors: [], submissions: [], votes: [] });
 
@@ -680,39 +706,130 @@ Phil Collins - In the Air Tonight</textarea>
       setupDragAndDrop();
       setupVoiceRecognition();
       loadFromLocalStorage();
+      initCloudSync();
       updateBucketInfoBanner();
       initChatWelcome();
     });
-
-    function loadFromLocalStorage() {
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed && parsed.current && parsed.archive) {
-            seasonStore = parsed;
-            runAnalyticsEngine();
-            return;
-          }
-        }
-      } catch (e) {
-        console.warn('Could not read saved state:', e);
-      }
-      // Load sample data on first visit so user sees a working dashboard immediately
-      loadSampleData(true);
-    }
-
-    function saveToLocalStorage() {
+    function saveToLocalStorage(skipCloudPush = false) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(seasonStore));
       } catch (e) {
         showToast('Browser storage full—consider exporting a .json backup.', 'amber');
       }
+      if (!skipCloudPush) {
+        pushToCloud(true);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 1B. CROSS-DEVICE NETLIFY BLOBS CLOUD SYNC
+    // -------------------------------------------------------------------------
+    function getSavedSyncKey() {
+      try {
+        return (localStorage.getItem(SYNC_KEY_STORAGE) || '').trim();
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function setSyncStatusUI(statusText, tone = 'neutral', detailText = null) {
+      const badge = document.getElementById('cloud-sync-badge');
+      const desc = document.getElementById('cloud-sync-desc');
+      if (!badge) return;
+      const styles = {
+        neutral: 'bg-slate-800 text-slate-400 border-slate-700',
+        syncing: 'bg-amber-500/15 text-amber-300 border-amber-500/30 animate-pulse',
+        connected: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        error: 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+      };
+      badge.className = `text-[10px] font-semibold px-2 py-0.5 rounded-full border ${styles[tone] || styles.neutral}`;
+      badge.textContent = statusText;
+      if (detailText && desc) desc.textContent = detailText;
+    }
+
+    async function initCloudSync() {
+      const savedKey = getSavedSyncKey();
+      const input = document.getElementById('cloud-sync-key');
+      if (savedKey && input) {
+        input.value = savedKey;
+        await pullFromCloud(savedKey, true);
+      }
+    }
+
+    async function connectAndPullCloud() {
+      const input = document.getElementById('cloud-sync-key');
+      const key = (input?.value || '').trim();
+      if (key.length < 4) {
+        showToast('Enter a Sync Key with at least 4 characters (e.g., your-league-name).', 'amber');
+        return;
+      }
+      try {
+        localStorage.setItem(SYNC_KEY_STORAGE, key);
+      } catch (e) {}
+
+      const pulled = await pullFromCloud(key, false);
+      if (pulled === 'empty') {
+        // First time using this key—upload this device's existing data to initialize the cloud locker
+        await pushToCloud(false);
+      }
+    }
+
+    async function pullFromCloud(syncKey, silent = false) {
+      setSyncStatusUI('Syncing...', 'syncing');
+      try {
+        const res = await fetch(`/.netlify/functions/sync?key=${encodeURIComponent(syncKey)}`);
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        if (data.found && data.store && data.store.current && data.store.archive) {
+          seasonStore = {
+            current: data.store.current,
+            archive: data.store.archive
+          };
+          saveToLocalStorage(true);
+          runAnalyticsEngine();
+          const timeLabel = data.store.updatedAt ? new Date(data.store.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'just now';
+          setSyncStatusUI(`Synced (${syncKey})`, 'connected', `Connected to cloud key "${syncKey}". Last cloud update: ${timeLabel}.`);
+          if (!silent) showToast('Pulled latest league data from cloud!', 'emerald');
+          return 'pulled';
+        } else {
+          setSyncStatusUI(`Ready (${syncKey})`, 'connected', `Cloud locker "${syncKey}" is empty—pushing this device's data now.`);
+          return 'empty';
+        }
+      } catch (err) {
+        setSyncStatusUI('Sync Offline', 'error', `Cloud sync unavailable (${err.message}). Using local browser storage.`);
+        if (!silent) showToast(`Cloud sync error: ${err.message}`, 'rose');
+        return 'error';
+      }
+    }
+
+    async function pushToCloud(silent = true) {
+      const syncKey = getSavedSyncKey();
+      if (!syncKey || syncKey.length < 4) return;
+      setSyncStatusUI('Saving to Cloud...', 'syncing');
+      try {
+        const res = await fetch(`/.netlify/functions/sync?key=${encodeURIComponent(syncKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ store: seasonStore })
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        const timeLabel = data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'just now';
+        setSyncStatusUI(`Synced (${syncKey})`, 'connected', `Auto-synced to cloud key "${syncKey}" at ${timeLabel}. Open your phone with the same key!`);
+        if (!silent) showToast('Pushed league data to cloud!', 'emerald');
+      } catch (err) {
+        setSyncStatusUI('Sync Error', 'error', `Could not push to cloud: ${err.message}`);
+        if (!silent) showToast(`Cloud push failed: ${err.message}`, 'rose');
+      }
     }
 
     function loadSampleData(silent = false) {
       seasonStore = JSON.parse(JSON.stringify(SAMPLE_STORE));
-      saveToLocalStorage();
+      saveToLocalStorage(true);
       runAnalyticsEngine();
       if (!silent) showToast('Loaded sample Broadway Bash + Archive data!', 'indigo');
     }
