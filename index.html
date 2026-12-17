@@ -768,30 +768,6 @@ Phil Collins - In the Air Tonight</textarea>
       const prepCount = Array.isArray(storeObj.roundPreps) ? storeObj.roundPreps.length : 0;
       return (curCount + arcCount + prepCount) > 0;
     }
-        }
-      } catch (e) {
-        console.warn('Could not load saved season store:', e);
-      }
-      loadSampleData(true);
-    }
-
-    function saveToLocalStorage(skipCloudPush = false) {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(seasonStore));
-      } catch (e) {
-        showToast('Browser storage full—consider exporting a .json backup.', 'amber');
-      }
-      if (!skipCloudPush) {
-        pushToCloud(true);
-      }
-    }
-
-    function storeHasRealData(storeObj) {
-      if (!storeObj) return false;
-      const curCount = (storeObj.current?.rounds?.length || 0) + (storeObj.current?.submissions?.length || 0);
-      const arcCount = (storeObj.archive?.rounds?.length || 0) + (storeObj.archive?.submissions?.length || 0);
-      return (curCount + arcCount) > 0;
-    }
 
     function savePreSyncSnapshot() {
       try {
