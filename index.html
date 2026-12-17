@@ -418,19 +418,43 @@
               </button>
             </div>
 
+            <!-- Persistent Weekly / Future Round Prep Selector -->
+            <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-700/80 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <label for="saved-prep-selector" class="text-[11px] font-bold uppercase tracking-wider text-teal-400">
+                  Saved Round Preps (Current & Future Weeks)
+                </label>
+                <span id="prep-count-badge" class="text-[10px] font-mono text-slate-400">0 saved</span>
+              </div>
+              <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <select id="saved-prep-selector" onchange="selectSavedPrep(this.value)" class="flex-1 min-w-0 bg-slate-800 border border-slate-700 text-white text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:border-teal-500">
+                  <option value="">— Unsaved / Select a saved week —</option>
+                </select>
+                <button type="button" onclick="saveCurrentPrep()" class="px-2.5 py-2 rounded-lg bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/40 text-xs font-semibold transition shrink-0" title="Save or update this week's theme, rules, and candidates">
+                  Save Week
+                </button>
+                <button type="button" onclick="createNewPrep()" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium transition shrink-0" title="Start a blank future week prep">
+                  + New
+                </button>
+                <button type="button" onclick="deleteSelectedPrep()" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300 border border-slate-700 hover:border-rose-500/40 text-xs font-medium transition shrink-0" title="Delete the selected saved week">
+                  Delete
+                </button>
+              </div>
+            </div>
+
             <div>
               <label class="block text-xs font-semibold text-slate-300 mb-1.5">Current Round Theme</label>
-              <input id="cfg-theme" type="text" value="Solo Breakout from a Famous Band" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500" />
+              <input id="cfg-theme" type="text" value="Solo Breakout from a Famous Band" oninput="handlePrepFieldChange()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500" />
             </div>
 
             <div>
               <label class="block text-xs font-semibold text-slate-300 mb-1.5">Theme Rules / Constraints</label>
-              <textarea id="cfg-desc" rows="2" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">A solo track by an artist that originally rose to fame as a part of a band. No side-project bands (e.g., skip Audioslave/Gorillaz).</textarea>
+              <textarea id="cfg-desc" rows="2" oninput="handlePrepFieldChange()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">A solo track by an artist that originally rose to fame as a part of a band. No side-project bands (e.g., skip Audioslave/Gorillaz).</textarea>
             </div>
 
             <div>
               <label class="block text-xs font-semibold text-slate-300 mb-1.5">Candidate Songs / Ideas to Evaluate</label>
-              <textarea id="cfg-candidates" rows="3" placeholder="Enter one song per line (Artist - Track)..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono text-emerald-300 focus:outline-none focus:border-indigo-500">Chris Cornell - You Know My Name
+              <textarea id="cfg-candidates" rows="3" oninput="handlePrepFieldChange()" placeholder="Enter one song per line (Artist - Track)..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono text-emerald-300 focus:outline-none focus:border-indigo-500">Chris Cornell - You Know My Name
 Chris Cornell - Nothing Compares 2 U (Live at SiriusXM)
 Peter Gabriel - Solsbury Hill
 Phil Collins - In the Air Tonight</textarea>
@@ -568,7 +592,9 @@ Phil Collins - In the Air Tonight</textarea>
 
     let seasonStore = {
       current: emptyBucket(),
-      archive: emptyBucket()
+      archive: emptyBucket(),
+      roundPreps: [],
+      activePrepId: ''
     };
 
     let analyticsCache = {
@@ -695,6 +721,7 @@ Phil Collins - In the Air Tonight</textarea>
       setupDragAndDrop();
       setupVoiceRecognition();
       loadFromLocalStorage();
+      renderSavedPrepsUI();
       checkUndoSnapshotAvailable();
       initCloudSync();
       updateBucketInfoBanner();
@@ -707,10 +734,40 @@ Phil Collins - In the Air Tonight</textarea>
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && parsed.current && parsed.archive) {
-            seasonStore = parsed;
+            seasonStore = {
+              current: parsed.current,
+              archive: parsed.archive,
+              roundPreps: Array.isArray(parsed.roundPreps) ? parsed.roundPreps : [],
+              activePrepId: parsed.activePrepId || ''
+            };
             runAnalyticsEngine();
             return;
           }
+        }
+      } catch (e) {
+        console.warn('Could not load saved season store:', e);
+      }
+      loadSampleData(true);
+    }
+
+    function saveToLocalStorage(skipCloudPush = false) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seasonStore));
+      } catch (e) {
+        showToast('Browser storage full—consider exporting a .json backup.', 'amber');
+      }
+      if (!skipCloudPush) {
+        pushToCloud(true);
+      }
+    }
+
+    function storeHasRealData(storeObj) {
+      if (!storeObj) return false;
+      const curCount = (storeObj.current?.rounds?.length || 0) + (storeObj.current?.submissions?.length || 0);
+      const arcCount = (storeObj.archive?.rounds?.length || 0) + (storeObj.archive?.submissions?.length || 0);
+      const prepCount = Array.isArray(storeObj.roundPreps) ? storeObj.roundPreps.length : 0;
+      return (curCount + arcCount + prepCount) > 0;
+    }
         }
       } catch (e) {
         console.warn('Could not load saved season store:', e);
@@ -839,10 +896,13 @@ Phil Collins - In the Air Tonight</textarea>
           savePreSyncSnapshot();
           seasonStore = {
             current: data.store.current,
-            archive: data.store.archive
+            archive: data.store.archive,
+            roundPreps: Array.isArray(data.store.roundPreps) ? data.store.roundPreps : (seasonStore.roundPreps || []),
+            activePrepId: data.store.activePrepId || ''
           };
           saveToLocalStorage(true);
           runAnalyticsEngine();
+          renderSavedPrepsUI();
           const timeLabel = data.store.updatedAt ? new Date(data.store.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'just now';
           setSyncStatusUI(`Synced (${syncKey})`, 'connected', `Connected to cloud key "${syncKey}". Last cloud update: ${timeLabel}.`);
           if (!silent) showToast('Pulled latest league data from cloud!', 'emerald');
@@ -899,10 +959,10 @@ Phil Collins - In the Air Tonight</textarea>
 
     function clearSavedData() {
       savePreSyncSnapshot();
-      seasonStore = { current: emptyBucket(), archive: emptyBucket() };
+      seasonStore = { current: emptyBucket(), archive: emptyBucket(), roundPreps: seasonStore.roundPreps || [], activePrepId: seasonStore.activePrepId || '' };
       saveToLocalStorage(true);
       runAnalyticsEngine();
-      showToast('Cleared local seasons (cloud locker untouched until you Push Now).', 'rose');
+      showToast('Cleared local seasons (saved round preps kept intact).', 'rose');
     }
 
     function clearBucket(bucketKey) {
@@ -1056,9 +1116,15 @@ Phil Collins - In the Air Tonight</textarea>
         try {
           const parsed = JSON.parse(e.target.result);
           if (parsed && parsed.current && parsed.archive) {
-            seasonStore = parsed;
+            seasonStore = {
+              current: parsed.current,
+              archive: parsed.archive,
+              roundPreps: Array.isArray(parsed.roundPreps) ? parsed.roundPreps : [],
+              activePrepId: parsed.activePrepId || ''
+            };
             saveToLocalStorage();
             runAnalyticsEngine();
+            renderSavedPrepsUI();
             showToast('Restored league data from backup!', 'emerald');
           } else {
             showToast('Invalid backup JSON structure.', 'rose');
@@ -1589,7 +1655,140 @@ Phil Collins - In the Air Tonight</textarea>
     // -------------------------------------------------------------------------
     // 8. CONVERSATIONAL STRATEGY CHAT (LIVE NETLIFY API + OFFLINE CO-PILOT)
     // -------------------------------------------------------------------------
+    let prepAutoSaveTimer = null;
+
+    function ensurePrepArray() {
+      if (!Array.isArray(seasonStore.roundPreps)) {
+        seasonStore.roundPreps = [];
+      }
+    }
+
+    function renderSavedPrepsUI() {
+      ensurePrepArray();
+      const sel = document.getElementById('saved-prep-selector');
+      const badge = document.getElementById('prep-count-badge');
+      if (!sel) return;
+
+      const preps = seasonStore.roundPreps;
+      if (badge) badge.textContent = `${preps.length} saved`;
+
+      sel.innerHTML = '<option value="">— Unsaved / Select a saved week —</option>' +
+        preps.map(p => {
+          const count = (p.candidates || '').split('\n').map(s => s.trim()).filter(Boolean).length;
+          return `<option value="${escapeHtml(p.id)}">${escapeHtml(p.theme || 'Untitled Round')} (${count} song${count === 1 ? '' : 's'})</option>`;
+        }).join('');
+
+      if (seasonStore.activePrepId && preps.some(p => p.id === seasonStore.activePrepId)) {
+        sel.value = seasonStore.activePrepId;
+        const active = preps.find(p => p.id === seasonStore.activePrepId);
+        document.getElementById('cfg-theme').value = active.theme || '';
+        document.getElementById('cfg-desc').value = active.rules || '';
+        document.getElementById('cfg-candidates').value = active.candidates || '';
+      } else {
+        sel.value = '';
+      }
+      updateContextPayloadPreview();
+    }
+
+    function selectSavedPrep(prepId) {
+      ensurePrepArray();
+      seasonStore.activePrepId = prepId || '';
+      if (prepId) {
+        const found = seasonStore.roundPreps.find(p => p.id === prepId);
+        if (found) {
+          document.getElementById('cfg-theme').value = found.theme || '';
+          document.getElementById('cfg-desc').value = found.rules || '';
+          document.getElementById('cfg-candidates').value = found.candidates || '';
+          showToast(`Loaded "${found.theme || 'Untitled Round'}" prep.`, 'teal');
+        }
+      }
+      saveToLocalStorage(true);
+      updateContextPayloadPreview();
+    }
+
+    function saveCurrentPrep() {
+      ensurePrepArray();
+      const theme = document.getElementById('cfg-theme').value.trim();
+      const rules = document.getElementById('cfg-desc').value.trim();
+      const candidates = document.getElementById('cfg-candidates').value;
+
+      if (!theme) {
+        showToast('Enter a Round Theme before saving.', 'amber');
+        return;
+      }
+
+      const activeId = seasonStore.activePrepId;
+      const existing = activeId ? seasonStore.roundPreps.find(p => p.id === activeId) : null;
+
+      if (existing) {
+        existing.theme = theme;
+        existing.rules = rules;
+        existing.candidates = candidates;
+        existing.updatedAt = new Date().toISOString();
+        showToast(`Updated "${theme}"!`, 'emerald');
+      } else {
+        const newId = 'prep_' + Date.now();
+        seasonStore.roundPreps.push({
+          id: newId,
+          theme,
+          rules,
+          candidates,
+          updatedAt: new Date().toISOString()
+        });
+        seasonStore.activePrepId = newId;
+        showToast(`Saved "${theme}" to your Round Preps!`, 'emerald');
+      }
+
+      saveToLocalStorage();
+      renderSavedPrepsUI();
+    }
+
+    function createNewPrep() {
+      seasonStore.activePrepId = '';
+      document.getElementById('cfg-theme').value = '';
+      document.getElementById('cfg-desc').value = '';
+      document.getElementById('cfg-candidates').value = '';
+      document.getElementById('cfg-theme').focus();
+      renderSavedPrepsUI();
+      showToast('Ready for a new future week—fill in details and click Save Week.', 'indigo');
+    }
+
+    function deleteSelectedPrep() {
+      ensurePrepArray();
+      const activeId = seasonStore.activePrepId;
+      if (!activeId) {
+        showToast('Select a saved week to delete.', 'amber');
+        return;
+      }
+      const target = seasonStore.roundPreps.find(p => p.id === activeId);
+      seasonStore.roundPreps = seasonStore.roundPreps.filter(p => p.id !== activeId);
+      seasonStore.activePrepId = '';
+      saveToLocalStorage();
+      renderSavedPrepsUI();
+      showToast(`Deleted "${target?.theme || 'saved week'}".`, 'rose');
+    }
+
+    function handlePrepFieldChange() {
+      updateContextPayloadPreview();
+      if (!seasonStore.activePrepId) return;
+      ensurePrepArray();
+      const existing = seasonStore.roundPreps.find(p => p.id === seasonStore.activePrepId);
+      if (!existing) return;
+
+      existing.theme = document.getElementById('cfg-theme').value;
+      existing.rules = document.getElementById('cfg-desc').value;
+      existing.candidates = document.getElementById('cfg-candidates').value;
+      existing.updatedAt = new Date().toISOString();
+
+      clearTimeout(prepAutoSaveTimer);
+      prepAutoSaveTimer = setTimeout(() => {
+        saveToLocalStorage();
+        renderSavedPrepsUI();
+      }, 600);
+    }
+
     function prefillCornellExample() {
+      seasonStore.activePrepId = '';
       document.getElementById('cfg-theme').value = 'Solo Breakout from a Famous Band';
       document.getElementById('cfg-desc').value = 'A solo track by an artist that originally rose to fame as a part of a band. No side-project bands (e.g., skip Audioslave/Gorillaz).';
       document.getElementById('cfg-candidates').value = [
@@ -1598,7 +1797,7 @@ Phil Collins - In the Air Tonight</textarea>
         'Peter Gabriel - Solsbury Hill',
         'Phil Collins - In the Air Tonight'
       ].join('\n');
-      updateContextPayloadPreview();
+      renderSavedPrepsUI();
       showToast('Reset round configurator example.', 'indigo');
     }
 
