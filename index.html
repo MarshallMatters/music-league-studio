@@ -1699,7 +1699,10 @@ Phil Collins - In the Air Tonight</textarea>
         }
 
         const reply = data.reply || 'No response returned.';
-        chatHistory.push({ role: 'assistant', content: reply });
+        const fallbackNote = data.modelUsed && data.modelUsed !== model
+          ? `\n\n*Auto-switched to \`${data.modelUsed}\` due to high demand on \`${model}\`.*`
+          : '';
+        chatHistory.push({ role: 'assistant', content: reply + fallbackNote });
         speakTextIfEnabled(reply);
       } catch (err) {
         chatHistory = chatHistory.filter(m => !m.isLoading);
@@ -1713,19 +1716,78 @@ Phil Collins - In the Air Tonight</textarea>
 
     function generateLocalStrategyResponse(userQuery) {
       const ctx = buildCompactLeagueContext();
+      const theme = ctx.roundConfig.theme || 'your current round theme';
+      const rules = ctx.roundConfig.rules || 'Follow the round prompt strictly.';
+      const candidates = ctx.roundConfig.candidates || [];
       const q = userQuery.toLowerCase();
-      const hhNames = ctx.activeCurrentRoster.heavyHitters.slice(0, 5).map(v => v.name).join(', ') || 'your active Heavy Hitters';
-      const specNames = ctx.activeCurrentRoster.twoPointSpecialists.slice(0, 5).map(v => v.name).join(', ') || 'your active 2-Point Specialists';
 
-      if (q.includes('blurb') || q.includes('comment')) {
-        return `### Submission Comment Options\n> **"Bond theme meets grunge royalty—Chris Cornell wrote and recorded 'You Know My Name' solo for Casino Royale, proving he didn't need Soundgarden or Audioslave behind him to blow the roof off."**\n\n*Why it works:* Highlights originality (avoiding any cover penalty) and hooks narrative voters like **${hhNames}**.`;
+      const activeHH = ctx.activeCurrentRoster.heavyHitters;
+      const activeSpec = ctx.activeCurrentRoster.twoPointSpecialists;
+      const hhNames = activeHH.slice(0, 5).map(v => v.name).join(', ') || 'your active Heavy Hitters';
+      const specNames = activeSpec.slice(0, 5).map(v => v.name).join(', ') || 'your active 2-Point Specialists';
+      const podium = ctx.leagueBenchmarks.podiumCutoff || 22;
+      const avg = ctx.leagueBenchmarks.avgSongScore || 17.5;
+
+      // Match a specific candidate song if the user mentioned one in chat
+      const matchedCandidate = candidates.find(c => {
+        const parts = c.toLowerCase().split(/[-–—]/).map(s => s.trim()).filter(s => s.length > 2);
+        return parts.some(p => q.includes(p));
+      });
+      const focusTrack = matchedCandidate || candidates[0] || `your top pick for "${theme}"`;
+
+      if (q.includes('blurb') || q.includes('comment') || q.includes('write')) {
+        return `### Submission Comment Options — *${theme}*
+> **"For '${theme}': ${focusTrack} hits the brief squarely—sharp storytelling, standout energy, and built to stand out on the playlist."**
+> **"Zero gimmicks, just a direct fit for '${theme}'. Listen closely to the bridge and production on ${focusTrack}."**
+
+*Why it works:* Concise liner notes hook narrative voters like **${hhNames}** while reassuring rule-checkers about "${rules.slice(0, 80)}${rules.length > 80 ? '...' : ''}".`;
       }
 
-      if (q.includes('nothing compares') || q.includes('cover')) {
-        return `### Cover Risk vs. Original Composition\n- **Chris Cornell — "You Know My Name" (Est. 23–27 pts):** Original *Casino Royale* anthem that locks in 2s from **${specNames}** and 3–4s from **${hhNames}**.\n- **Chris Cornell — "Nothing Compares 2 U" (Est. 17–20 pts):** Incredible vocal showcase, but purists in your league dock points on covers compared to iconic originals.`;
+      if (q.includes('score') || q.includes('rank') || q.includes('compare') || q.includes('estimate')) {
+        if (!candidates.length) {
+          return `### Offline Round Scoring — *${theme}*\nAdd 1 or more songs in the **Candidate Songs / Ideas** box on the left (one per line), and I'll rank them against your **${podium}+ pt** podium cutoff and **${avg} pt** average!`;
+        }
+        const ranked = candidates.map((song, idx) => {
+          const isCover = /\b(cover|live|acoustic|remake|version|tribute)\b/i.test(song);
+          const estLow = Math.max(10, Math.round(avg + (isCover ? -2 : 1) + (idx === 0 ? 3 : 0)));
+          const estHigh = Math.round(estLow + 5);
+          const riskTag = isCover ? ' *(Cover/Live Risk)*' : ' *(Strong Original Fit)*';
+          return `- **${song}**${riskTag} — Est. **${estLow}–${estHigh} pts**`;
+        }).join('\n');
+
+        return `### Candidate Forecast for *${theme}*
+${ranked}
+
+- **Podium Target:** ~**${podium}+ pts** (Avg: **${avg} pts**)
+- **Active Heavy Hitters to win over:** ${hhNames}
+- **Active 2-Point Floor:** ${specNames}
+
+*Tip: Avoid cover/live penalties when the rules favor originals ("${rules.slice(0, 75)}${rules.length > 75 ? '...' : ''}").*`;
       }
 
-      return `### Offline League Strategy Snapshot\n- **Target Podium Score:** ~**${ctx.leagueBenchmarks.podiumCutoff || 22}+ pts** (League avg: ${ctx.leagueBenchmarks.avgSongScore || 17.5} pts).\n- **2-Point Floor (${specNames}):** Reward high-energy, recognizable tracks with zero cover-song baggage.\n- **Heavy-Hitter Ceiling (${hhNames}):** Drop 3–5 pt spikes on dramatic vocal moments or unforgettable intros (like **Chris Cornell's "You Know My Name"** or **Phil Collins' "In the Air Tonight"**).\n\n*Tip: Toggle **Live AI Mode** ON once deployed on Netlify for open-ended Gemini 3.5 Flash Lite brainstorming!*`;
+      if (q.includes('voter') || q.includes('target') || q.includes('heavy')) {
+        return `### Active Roster Targets for *${theme}*
+- **Heavy Hitters (3–5 pt ceiling):** ${activeHH.length ? activeHH.map(v => `**${v.name}** (max ${v.maxPts}p, ${v.twoPlusPct}% at 2+)`).join(' · ') : 'None flagged in active roster yet'}
+- **2-Point Specialists (reliable floor):** ${activeSpec.length ? activeSpec.map(v => `**${v.name}** (${v.twoPlusRaw}× 2+ votes)`).join(' · ') : 'None flagged in active roster yet'}
+
+Pair a strong **${theme}** hook with a short liner note referencing why **${focusTrack}** fits the prompt cleanly.`;
+      }
+
+      if (matchedCandidate || q.includes('cover')) {
+        const isCover = /\b(cover|live|acoustic|remake|version|tribute)\b/i.test(userQuery + ' ' + focusTrack);
+        return `### Quick Read: **${focusTrack}** (*${theme}*)
+- **Prompt Fit:** Evaluated against "${rules}"
+- **Risk Check:** ${isCover ? 'Heads up—this looks like a cover or live cut, which can lose points with purists in your league.' : 'Reads like a clean original submission—lower risk of cover fatigue.'}
+- **Target Score:** Aim for **${podium}+ pts** by locking in 2s from **${specNames}** and spiking 3–5s from **${hhNames}**.`;
+      }
+
+      return `### Offline Co-Pilot — *${theme}*
+- **Rules Active:** ${rules}
+- **Candidates Tracked (${candidates.length}):** ${candidates.length ? candidates.slice(0, 4).join(' • ') : 'None entered yet'}
+- **Podium Cutoff:** ~**${podium}+ pts** (League avg: **${avg} pts**)
+- **Active Roster Focus:** Lock in 2-pt floors from **${specNames}** and aim high with **${hhNames}**.
+
+Ask me to **"score my candidates"**, **"target heavy hitters"**, or **"draft a blurb for ${focusTrack}"**—all dynamically tailored to your current round!`;
     }
 
     function renderChatMessages() {
