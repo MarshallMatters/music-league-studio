@@ -34,28 +34,67 @@ ${JSON.stringify(leagueContext)}`;
         parts: [{ text: m.content }]
       }));
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: geminiContents,
-            generationConfig: { temperature: 0.7 }
-          })
-        }
-      );
+      // Automatically fall back across Gemini models if the primary hits high demand (429 / 503)
+      const fallbackModels = [
+        model,
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash"
+      ].filter((v, i, arr) => arr.indexOf(v) === i);
 
-      const data = await res.json();
-      if (!res.ok || data.error) {
+      let lastError = "No response from Gemini.";
+      let succeeded = false;
+      let usedModel = model;
+
+      for (const candidateModel of fallbackModels) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent?key=${apiKey}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: geminiContents,
+                generationConfig: { temperature: 0.7, maxOutputTokens: 2048 }
+              })
+            }
+          );
+
+          const data = await res.json();
+          if (res.ok && !data.error) {
+            replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No response from Gemini.";
+            usedModel = candidateModel;
+            succeeded = true;
+            break;
+          }
+
+          const errMsg = data?.error?.message || `Gemini API returned HTTP ${res.status}`;
+          lastError = errMsg;
+
+          // Only retry/fallback on temporary capacity/rate-limit spikes
+          const isCapacitySpike =
+            res.status === 429 ||
+            res.status === 503 ||
+            res.status === 500 ||
+            /high demand|overloaded|try again|unavailable|quota/i.test(errMsg);
+
+          if (!isCapacitySpike) {
+            return Response.json({ error: errMsg }, { status: res.status || 500 });
+          }
+        } catch (fetchErr) {
+          lastError = fetchErr.message;
+        }
+      }
+
+      if (!succeeded) {
         return Response.json(
-          { error: data?.error?.message || `Gemini API returned HTTP ${res.status}` },
-          { status: res.status || 500 }
+          { error: `All Gemini fallback models are temporarily busy (${lastError}).` },
+          { status: 503 }
         );
       }
 
-      replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No response from Gemini.";
+      return Response.json({ reply: replyText, modelUsed: usedModel });
     } else if (model.startsWith("claude")) {
       const apiKey = process.env.ANTHROPIC_API_KEY;
       if (!apiKey) {
@@ -74,7 +113,7 @@ ${JSON.stringify(leagueContext)}`;
         },
         body: JSON.stringify({
           model,
-          max_tokens: 1024,
+          max_tokens: 2048,
           system: systemPrompt,
           messages: messages.map((m) => ({ role: m.role, content: m.content }))
         })
